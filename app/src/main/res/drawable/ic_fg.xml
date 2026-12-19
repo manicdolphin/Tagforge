@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- price-tag shape with a hole, inside the 72dp safe zone -->
+    <path android:fillColor="#FFF0A33A"
+        android:pathData="M34,34 L58,34 L76,52 L52,76 L34,58 Z" />
+    <path android:fillColor="#FF15181D"
+        android:pathData="M43,43 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
+</vector>
