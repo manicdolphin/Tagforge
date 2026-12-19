@@ -133,7 +133,7 @@ const methods = {
   roots: () => [{ name: 'Test music', path: ROOT }],
   listDir: ({ path: d }) => {
     const ents = fs.readdirSync(d, { withFileTypes: true });
-    return { dirs: ents.filter(e => e.isDirectory()).map(e => e.name), mp3: ents.filter(e => e.isFile() && /\.mp3$/i.test(e.name)).length };
+    return { dirs: ents.filter(e => e.isDirectory()).map(e => e.name), mp3: ents.filter(e => e.isFile() && /\.mp3$/i.test(e.name)).length, images: ents.filter(e => e.isFile() && /\.(jpe?g|png|webp)$/i.test(e.name)).map(e => e.name) };
   },
   scan: ({ path: d, skipHidden }) => {
     const out = [];
@@ -195,7 +195,7 @@ http.createServer(async (req, res) => {
       const p = u.searchParams.get('p'); const st = fs.statSync(p);
       const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
       if (m) { const a = +m[1] || 0, b = m[2] ? +m[2] : st.size - 1; res.writeHead(206, { 'content-type': 'audio/mpeg', 'accept-ranges': 'bytes', 'content-range': `bytes ${a}-${b}/${st.size}`, 'content-length': b - a + 1 }); return fs.createReadStream(p, { start: a, end: b }).pipe(res); }
-      res.writeHead(200, { 'content-type': 'audio/mpeg', 'accept-ranges': 'bytes', 'content-length': st.size }); return fs.createReadStream(p).pipe(res);
+      res.writeHead(200, { 'content-type': /\.(jpe?g)$/i.test(p) ? 'image/jpeg' : /\.png$/i.test(p) ? 'image/png' : 'audio/mpeg', 'accept-ranges': 'bytes', 'content-length': st.size }); return fs.createReadStream(p).pipe(res);
     }
     if (u.pathname === '/dev/invoke') {
       let body = ''; for await (const c of req) body += c;

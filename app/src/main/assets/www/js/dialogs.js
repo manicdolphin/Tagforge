@@ -64,15 +64,84 @@
   window.Img = Img;
 
   // ---------- web APIs ----------
+  // MusicBrainz allows about one request a second per address; on mobile data many phones share one
+  // address, so a "busy" (503) reply is common: wait and retry a few times before giving up.
   let mbLast = 0;
   async function mbGet(path) {
-    const wait = Math.max(0, mbLast + 1100 - Date.now());
-    mbLast = Date.now() + wait;
-    if (wait) await new Promise(r => setTimeout(r, wait));
-    const r = await Native.http('https://musicbrainz.org/ws/2/' + path + (path.includes('?') ? '&' : '?') + 'fmt=json', { json: true, headers: { Accept: 'application/json' } });
-    if (r.status === 503) throw new Error('MusicBrainz is busy — try again in a moment');
+    const url = 'https://musicbrainz.org/ws/2/' + path + (path.includes('?') ? '&' : '?') + 'fmt=json';
+    const delays = [0, 1500, 3000, 6000];
+    let r = null;
+    for (const extra of delays) {
+      const wait = Math.max(0, mbLast + 1100 - Date.now()) + extra;
+      mbLast = Date.now() + wait;
+      if (wait) await new Promise(res => setTimeout(res, wait));
+      r = await Native.http(url, { json: true, headers: { Accept: 'application/json' } });
+      if (r.status !== 503 && r.status !== 429) break;
+    }
+    if (r.status === 503 || r.status === 429) throw new Error('MusicBrainz is busy (it limits how often each network can ask) — try again shortly');
     if (r.status >= 400 || !r.json) throw new Error(`MusicBrainz error (HTTP ${r.status})`);
     return r.json;
+  }
+
+  // ---------- images next to the music (folder.jpg, Scans/…) ----------
+  function picTypeFor(name) {
+    const n = name.toLowerCase();
+    if (/back|rear|tray/.test(n)) return 4;
+    if (/\b(cd|disc|disk|media|vinyl|label)\b|^(cd|disc)\d/.test(n)) return 6;
+    if (/inlay|inside|booklet|leaflet|insert|inner/.test(n)) return 5;
+    if (/folder|front|cover|album/.test(n)) return 3;
+    return 0;
+  }
+  async function folderImages(paths) {
+    const dirs = [...new Set(paths.map(p => Core.dirName(p)))].slice(0, 4);
+    const out = [];
+    for (const d of dirs) {
+      let r;
+      try { r = await Native.call('listDir', { path: d }); } catch (e) { continue; }
+      const add = (dir, names, sub) => names.forEach(n => out.push({ path: dir + '/' + n, name: (sub ? sub + '/' : '') + n, type: picTypeFor(n), dir: d, rank: /^folder\./i.test(n) ? 0 : sub ? 2 : 1 }));
+      add(d, r.images || [], '');
+      for (const sub of (r.dirs || []).filter(x => /^(scans?|artwork|covers?|images?)$/i.test(x))) {
+        try { const r2 = await Native.call('listDir', { path: d + '/' + sub }); add(d + '/' + sub, r2.images || [], sub); } catch (e) { /* skip */ }
+      }
+    }
+    out.sort((a, b) => a.rank - b.rank || (a.type === 3 ? -1 : 0) - (b.type === 3 ? -1 : 0) || a.name.localeCompare(b.name));
+    return out;
+  }
+  async function loadFolderImage(img) {
+    const r = await fetch(Native.rawUrl(img.path));
+    if (!r.ok) throw new Error('Could not read ' + img.name);
+    const pic = await Img.prepare(new Uint8Array(await r.arrayBuffer()));
+    pic.picType = img.type;
+    return pic;
+  }
+  function folderPicker(paths, onPick) {
+    folderImages(paths).then(list => {
+      if (!list.length) { toast('No images in this folder or a Scans folder'); return; }
+      if (list.length === 1) { loadFolderImage(list[0]).then(onPick).catch(e => toast(e.message, 'err')); return; }
+      const s = sheet('Images in this folder', [h('div.artgrid', null, list.map(im => h('button.acell', { type: 'button', onclick: async () => { try { const pic = await loadFolderImage(im); s.close(); onPick(pic); } catch (e) { toast(e.message, 'err'); } } },
+        h('img', { src: Native.rawUrl(im.path), loading: 'lazy' }), h('span.src', null, ID3.PIC_TYPES[im.type]), h('span.cap', null, im.name))))], null, { wide: true });
+    });
+  }
+  async function embedFolderArt(paths) {
+    let onlyMissing = true;
+    const s = sheet('Embed folder artwork', [
+      h('p.muted', null, 'For each track, uses folder.jpg (or the front image) from the track’s own folder, so a whole library can be done in one go.'),
+      h('label.ck', null, h('input', { type: 'checkbox', checked: true, onchange: e => (onlyMissing = e.target.checked) }), ' Only tracks that have no artwork yet')
+    ], [btn('Cancel', () => s.close()), btn(`Embed into ${paths.length} files`, async () => {
+      s.close();
+      const cache = new Map();
+      await App.modifyFiles(paths, async (tag, p) => {
+        if (onlyMissing && ID3.pictures(tag).length) return false;
+        const d = Core.dirName(p);
+        if (!cache.has(d)) {
+          const list = (await folderImages([p])).filter(x => x.dir === d && x.type === 3 && x.rank < 2);
+          cache.set(d, list.length ? await loadFolderImage(list[0]).catch(() => null) : null);
+        }
+        const pic = cache.get(d);
+        if (!pic) return false;
+        ID3.setPicture(tag, pic);
+      }, `Embed folder artwork (${paths.length} files)`);
+    }, { cls: 'primary', icon: 'image' })], { small: true });
   }
   async function dgGet(path) {
     const tok = (settings.discogsToken || '').trim();
@@ -360,6 +429,7 @@
       item('file2tag', 'Tags from filename', () => fromFilename(paths)),
       item('globe', 'Look up on MusicBrainz / Discogs', () => lookup(paths)),
       item('image', 'Find artwork for all', () => artwork(paths, async pic => { await App.modifyFiles(paths, tag => ID3.setPicture(tag, pic), `Set artwork on ${n} files`); })),
+      item('image', 'Embed folder.jpg from each track’s folder', () => embedFolderArt(paths)),
       item('flag', 'Flag (archive status)', () => flag(paths)),
       item('tools', 'Number tracks', () => tools(paths, 'number')),
       item('tools', 'Find & replace / case / copy field', () => tools(paths, 'replace')),
@@ -390,7 +460,8 @@
     let artist = g.various ? 'Various Artists' : g.artist, album = g.album || (g.single ? g.title : '');
     const grid = h('div.artgrid');
     const status = h('div.muted.small');
-    const srcOn = { caa: true, itunes: true, deezer: true, discogs: !!settings.discogsToken };
+    const srcOn = Object.assign({ caa: false, itunes: true, deezer: true, discogs: !!settings.discogsToken }, settings.artSources || {});
+    const folderBox = h('div');
     let chosen = null;
     const aIn = h('input', { type: 'text', value: artist, placeholder: 'Artist', oninput: e => (artist = e.target.value) });
     const bIn = h('input', { type: 'text', value: album, placeholder: 'Album', oninput: e => (album = e.target.value) });
@@ -405,9 +476,16 @@
     async function run() {
       grid.replaceChildren();
       chosen = null; s.setFoot(foot());
-      if (!q()) { status.textContent = 'Enter an artist and/or album'; return; }
       const jobs = [], msgs = [];
       const add = list => list.forEach(r => grid.append(cell(r)));
+      // releases already identified by a MusicBrainz lookup: straight to the Cover Art Archive (no search needed)
+      const seen = new Set();
+      paths.forEach(p => {
+        const f = F(p);
+        if (f.mb_albumid && !seen.has(f.mb_albumid)) { seen.add(f.mb_albumid); add([{ src: 'Cover Art Archive', thumb: `https://coverartarchive.org/release/${f.mb_albumid}/front-250`, full: `https://coverartarchive.org/release/${f.mb_albumid}/front`, title: `${f.album || ''} (from MusicBrainz ID)`, dimHint: 'original' }]); }
+        else if (f.mb_releasegroupid && !seen.has(f.mb_releasegroupid)) { seen.add(f.mb_releasegroupid); add([{ src: 'Cover Art Archive', thumb: `https://coverartarchive.org/release-group/${f.mb_releasegroupid}/front-250`, full: `https://coverartarchive.org/release-group/${f.mb_releasegroupid}/front`, title: `${f.album || ''} (from MusicBrainz ID)`, dimHint: 'original' }]); }
+      });
+      if (!q()) { status.textContent = 'Enter an artist and/or album'; return; }
       if (srcOn.caa) jobs.push(mbGet(`release-group?limit=12&query=${encodeURIComponent([album && `releasegroup:"${luc(album)}"`, artist && artist !== 'Various Artists' && `artist:"${luc(artist)}"`].filter(Boolean).join(' AND '))}`)
         .then(j => add((j['release-groups'] || []).map(rg => ({ src: 'Cover Art Archive', thumb: `https://coverartarchive.org/release-group/${rg.id}/front-250`, full: `https://coverartarchive.org/release-group/${rg.id}/front`, title: `${rg.title} — ${(rg['artist-credit'] || []).map(a => a.name + (a.joinphrase || '')).join('')} ${rg['first-release-date'] ? '(' + rg['first-release-date'].slice(0, 4) + ')' : ''}`, dimHint: 'original' }))))
         .catch(e => msgs.push('MusicBrainz: ' + e.message)));
@@ -445,8 +523,8 @@
       }
     }
     const foot = () => [btn('Cancel', () => s.close()), btn(chosen ? 'Use this artwork' : 'Choose an image', use, { cls: 'primary', icon: 'check', disabled: !chosen })];
-    const toggles = h('div.chips', null, [['caa', 'Cover Art Archive'], ['itunes', 'Apple Music'], ['deezer', 'Deezer'], ['discogs', 'Discogs']].map(([k, l]) =>
-      h('label.chip.ckchip', null, h('input', { type: 'checkbox', checked: srcOn[k], onchange: e => (srcOn[k] = e.target.checked) }), ' ' + l)));
+    const toggles = h('div.chips', null, [['caa', 'MusicBrainz covers'], ['itunes', 'Apple Music'], ['deezer', 'Deezer'], ['discogs', 'Discogs']].map(([k, l]) =>
+      h('label.chip.ckchip', null, h('input', { type: 'checkbox', checked: srcOn[k], onchange: e => { srcOn[k] = e.target.checked; settings.artSources = Object.assign({}, srcOn); saveSettings(); } }), ' ' + l)));
     const web = h('div.webrow', null, h('span.muted.small', null, 'Web image search:'),
       btn('Google', () => openUrl('https://www.google.com/search?tbm=isch&q=' + encodeURIComponent(q() + ' album cover')), { cls: 'small' }),
       btn('Bing', () => openUrl('https://www.bing.com/images/search?qft=+filterui:aspect-square&q=' + encodeURIComponent(q() + ' cover')), { cls: 'small' }),
@@ -454,7 +532,18 @@
       btn('Discogs site', () => openUrl('https://www.discogs.com/search/?type=all&q=' + encodeURIComponent(q())), { cls: 'small' }),
       btn('Paste URL', async () => { const p = await artFromUrl(); if (p) { s.close(); onPick(p); } }, { cls: 'small', icon: 'link' }),
       btn('From device', async () => { const p = await Img.pickFile(); if (p) { s.close(); onPick(p); } }, { cls: 'small', icon: 'image' }));
+    folderImages(paths).then(list => {
+      if (!list.length) return;
+      folderBox.replaceChildren(h('div.sec-t', null, 'In this folder'), h('div.artgrid', null, list.slice(0, 12).map(im => {
+        const c = h('button.acell', { type: 'button', onclick: async () => { try { const pic = await loadFolderImage(im); s.close(); onPick(pic); if (im.type !== 3) toast(`${ID3.PIC_TYPES[im.type]} picture ready — save to apply`); } catch (e) { toast(e.message, 'err'); } } },
+          h('img', { src: Native.rawUrl(im.path), loading: 'lazy', onload: ev => (dim.textContent = ev.target.naturalWidth + '×' + ev.target.naturalHeight) }), h('span.src', null, ID3.PIC_TYPES[im.type] + (im.rank === 0 ? ' · folder.jpg' : '')), h('span.cap', null, im.name));
+        const dim = h('span.dim');
+        c.append(dim);
+        return c;
+      })), h('div.sec-t', null, 'Online'));
+    });
     const s = sheet('Find artwork', [
+      folderBox,
       h('form.searchrow', { onsubmit: ev => { ev.preventDefault(); run(); } }, aIn, bIn, h('button.btn.primary', { type: 'submit' }, icon('search'), h('span', null, 'Search'))),
       toggles, status, grid, web,
       h('p.muted.small', null, `Images larger than ${settings.artMax || '∞'} px are resized to JPEG before embedding (change in Settings).`)
@@ -651,9 +740,9 @@
       h('div.row-btns', null,
         btn('Re-read every file', () => { s.close(); App.scan({ full: true }); }, { icon: 'refresh', cls: 'small' }),
         btn('Clear thumbnail cache', async () => { await UI.DB.clear('thumbs'); toast('Thumbnails cleared'); }, { cls: 'small ghost' })),
-      h('p.muted.small', null, 'TagForge 1.0 · writes ID3v2.3 · tags are read from a local cache and only changed files are re-read on rescan.')
+      h('p.muted.small', null, 'TagForge 1.5 · writes ID3v2.3 · tags are read from a local cache and only changed files are re-read on rescan.')
     ], [btn('Done', () => s.close(), { cls: 'primary' })]);
   }
 
-  window.Dialogs = { rename, fromFilename, flag, tools, selMenu, artwork, artFromUrl, lookup, history, settings: settingsDlg };
+  window.Dialogs = { folderPicker, embedFolderArt, rename, fromFilename, flag, tools, selMenu, artwork, artFromUrl, lookup, history, settings: settingsDlg };
 })();

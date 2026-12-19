@@ -11,8 +11,8 @@ android {
         applicationId = "com.manicdolphin.tagforge"
         minSdk = 30
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     // A fixed signing key so every build installs as an update over the previous one

@@ -106,12 +106,19 @@ object FsServer {
                     fis.channel.position(start)
                     h["Content-Range"] = "bytes $start-$end/$len"
                     h["Content-Length"] = (end - start + 1).toString()
-                    return WebResourceResponse("audio/mpeg", null, 206, "Partial Content", h, Bounded(fis, end - start + 1))
+                    return WebResourceResponse(mimeOf(f), null, 206, "Partial Content", h, Bounded(fis, end - start + 1))
                 }
             }
         }
         h["Content-Length"] = len.toString()
-        return WebResourceResponse("audio/mpeg", null, 200, "OK", h, FileInputStream(f))
+        return WebResourceResponse(mimeOf(f), null, 200, "OK", h, FileInputStream(f))
+    }
+
+    private fun mimeOf(f: File) = when (f.extension.lowercase()) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        else -> "audio/mpeg"
     }
 
     private class Bounded(private val src: InputStream, private var left: Long) : InputStream() {

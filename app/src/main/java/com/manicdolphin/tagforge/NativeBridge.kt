@@ -143,12 +143,14 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
     private fun listDir(d: File): JSONObject {
         val list = d.listFiles() ?: throw IOException("Cannot open ${d.absolutePath}")
         val dirs = JSONArray()
+        val images = JSONArray()
         var mp3 = 0
         for (f in list) {
             if (f.isDirectory) dirs.put(f.name)
             else if (f.name.endsWith(".mp3", ignoreCase = true)) mp3++
+            else if (f.name.substringAfterLast('.', "").lowercase() in IMAGES) images.put(f.name)
         }
-        return JSONObject().put("dirs", dirs).put("mp3", mp3)
+        return JSONObject().put("dirs", dirs).put("mp3", mp3).put("images", images)
     }
 
     private fun scan(root: File, skipHidden: Boolean): JSONArray {
@@ -256,6 +258,7 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
     }
 
     companion object {
-        const val UA = "TagForge/1.0 ( https://github.com/manicdolphin )"
+        const val UA = "TagForge/1.5 ( https://github.com/manicdolphin/Tagforge )"
+        val IMAGES = setOf("jpg", "jpeg", "png", "webp")
     }
 }

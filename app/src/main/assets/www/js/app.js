@@ -505,6 +505,7 @@
     };
     const acts = h('div.art-acts', null,
       btn('Search online', () => Dialogs.artwork(ed.paths, setPic), { icon: 'search', cls: 'small' }),
+      btn('From folder', () => Dialogs.folderPicker(ed.paths, setPic), { icon: 'folder', cls: 'small' }),
       btn('From device', () => Img.pickFile().then(p => p && setPic(p)), { icon: 'image', cls: 'small' }),
       btn('From URL', async () => { const p = await Dialogs.artFromUrl(); if (p) setPic(p); }, { icon: 'link', cls: 'small' }),
       btn('Remove all', () => { if (ed.single) { ed.pics = []; ed.picsDirty = true; } else ed.picOp = { type: 'remove' }; renderEditor(); }, { icon: 'trash', cls: 'small ghost' }),
