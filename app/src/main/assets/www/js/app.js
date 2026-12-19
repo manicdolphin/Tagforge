@@ -234,8 +234,11 @@
     const m = thumbMem.get(k);
     if (m) { if (m === 'none') img.classList.add('none'); else img.src = m; return; }
     thumbQ.push(e);
-    pumpThumbs();
+    schedulePump();
   }
+  // rows are inserted after they're built, so look for their images on the next frame
+  let pumpT = null;
+  function schedulePump() { if (!pumpT) pumpT = requestAnimationFrame(() => { pumpT = null; pumpThumbs(); }); }
   function pumpThumbs() {
     while (thumbBusy < 3 && thumbQ.length) {
       const e = thumbQ.pop();
