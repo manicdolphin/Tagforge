@@ -66,7 +66,7 @@ a { color: var(--acc2); }
 
 /* layout */
 #main { position: absolute; top: 54px; left: 0; right: 0; bottom: 0; display: flex; }
-#listPane { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+#listPane { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; overflow: hidden; container-type: inline-size; container-name: listpane; }
 #editorPane { display: none; background: var(--bg2); flex-direction: column; min-width: 0; }
 body.wide #editorPane { display: flex; flex: 0 0 min(560px, 52%); border-left: 1px solid var(--line); }
 body:not(.wide) #editorPane.open { display: flex; position: fixed; inset: 0; z-index: 20; animation: slidein .18s ease-out; }
@@ -81,7 +81,9 @@ body.wide .only-narrow { display: none; }
 .tb2 select { flex: 1; padding-top: 7px; padding-bottom: 7px; font-size: 13.5px; background-color: var(--bg2); }
 body.selmode #selectBtn { background: var(--accbg); border-color: var(--acc); color: var(--acc2); }
 
-#selbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: var(--accbg); border-bottom: 1px solid rgba(240,163,58,.35); }
+#selbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; overflow-x: auto; scrollbar-width: none; min-width: 0; background: var(--accbg); border-bottom: 1px solid rgba(240,163,58,.35); }
+#selbar > * { flex: none; }
+#selbar > .grow { flex: 1 1 0; min-width: 0; }
 #selcount { font-weight: 600; font-size: 14px; color: var(--acc2); white-space: nowrap; }
 
 .card { margin: 16px; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg2); }
@@ -299,5 +301,6 @@ label.ck { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor
 #toast.err { background: #5a2323; }
 #toast.ok { background: #1f4634; }
 
+@container listpane (max-width: 470px) { #selbar .hide-xs { display: none; } #selbar #selAll { padding: 6px 8px; } }
 @media (max-width: 420px) { .hide-xs { display: none; } .art { width: 104px; height: 104px; } .brand span { display: none; } }
 ::-webkit-scrollbar { width: 8px; height: 8px; } ::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 8px; } ::-webkit-scrollbar-track { background: transparent; }
