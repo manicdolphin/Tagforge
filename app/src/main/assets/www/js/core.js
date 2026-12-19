@@ -49,7 +49,8 @@
    *  %field%            value (folders with /)
    *  %track:3%          zero-pad numbers to 3 (default track/disc pad from opts.trackPad)
    *  %albumartist|artist%  fallback chain
-   *  [ ... ]            optional section: removed if any token inside is empty
+   *  { ... }            optional section: removed if any token inside is empty
+   *  [ ] ( ) and other characters are kept literally
    *  %field~upper% %field~lower% %field~first%  transforms (first = first character)
    */
   function evalToken(expr, vals, o) {
@@ -74,7 +75,7 @@
     const o = Object.assign({ trackPad: 2, slash: '-', illegal: '', maxLen: 120 }, opts || {});
     const vals = tokenValues(fields, path);
     const sub = (s, track) => s.replace(/%([^%]+)%/g, (m, e) => { const r = evalToken(e, vals, o); if (!r) track.empty = true; return r; });
-    let out = pattern.replace(/\[([^\[\]]*)\]/g, (m, inner) => { const t = {}; const r = sub(inner, t); return t.empty ? '' : r; });
+    let out = pattern.replace(/\{([^{}]*)\}/g, (m, inner) => { const t = {}; const r = sub(inner, t); return t.empty ? '' : r; });
     out = sub(out, {});
     const segs = out.split('/').map(s => cleanSegment(s, o)).filter(Boolean);
     return segs.join('/');

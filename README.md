@@ -10,8 +10,8 @@ A fast, archive-grade MP3 tagger built for large personal libraries (tested with
 - **Batch edit** a selection or a whole album: fields that differ show as *mixed* and are left alone unless you type over or clear them.
 - **Artwork**: shows all embedded pictures (front, back, etc. with size and dimensions). Find covers on **Cover Art Archive (MusicBrainz)**, **Apple Music**, **Deezer** and **Discogs**, or open **Google / Bing / DuckDuckGo image search**, then paste the image URL or pick a downloaded image. Optional resize before embedding. Save the cover as `cover.jpg` in the folder.
 - **Online lookup**: search **MusicBrainz** or **Discogs** (or paste a release URL), see every album field with a checkbox, match files to tracks automatically (by title, track number and duration) and fix any match by hand, then apply — including MusicBrainz IDs, ISRCs and the front cover.
-- **Rename / move / copy** from a token pattern, e.g. `%albumartist|artist%/[%year% - ]%album%/[%disc%-]%track% - %title%`
-  - `/` creates folders, `[ … ]` drops a section when a field inside is empty, `%track:3%` pads, `%a|b%` falls back, `~first` gives an initial.
+- **Rename / move / copy** from a token pattern, e.g. `%albumartist|artist%/{%year% - }%album%/{%disc%-}%track% - %title%`
+  - `/` creates folders, `{ … }` drops a section when a field inside is empty, `%track:3%` pads, `%a|b%` falls back, `~first` gives an initial.
   - Rename in place, move into a destination folder, or **copy to a destination folder as new files** (originals untouched).
   - Full preview with duplicate/existing-file detection; optional tidy-up of folders left empty.
 - **Tags from filename**: e.g. `%track% - %artist% - %title%` or `%artist%/%album%/%track% %title%`, with preview, "only fill empty fields" and Title Case.

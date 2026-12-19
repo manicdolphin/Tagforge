@@ -109,7 +109,7 @@
     };
     const chips = h('div.chips', null, TOKENS.map(t => h('button.chip.tok', { type: 'button', onclick: () => insert(`%${t}%`) }, t)),
       h('button.chip.tok', { type: 'button', onclick: () => insert(' - ') }, '␣-␣'), h('button.chip.tok', { type: 'button', onclick: () => insert('/') }, '/ folder'),
-      h('button.chip.tok', { type: 'button', onclick: () => insert('[ ]') }, '[optional]'));
+      h('button.chip.tok', { type: 'button', onclick: () => insert('{ }') }, '{optional}'));
     const presetEl = h('div.presets');
     const drawPresets = () => presetEl.replaceChildren(...presets().map((p, i) => h('div.preset', null,
       h('button.ptxt', { type: 'button', onclick: () => { inp.value = p; onchange(p); } }, p),
@@ -178,7 +178,7 @@
       await App.moveFiles(go, st.mode === 'copy' ? 'copy' : 'move', { tidy: st.mode !== 'copy' && st.tidy, overwrite: st.overwrite, label: `${st.mode === 'copy' ? 'Copy' : 'Rename'} ${go.length} file(s) · ${st.pattern}` });
     }
     const body = [
-      field('Pattern', pi.el, 'Use / to create folders. [ ] hides a section if a field inside is empty. %track:3% pads to 3 digits, %albumartist|artist% falls back.'),
+      field('Pattern', pi.el, 'Use / to create folders. { } hides a section if a field inside is empty, e.g. %title%{ [%year%]}. Square brackets are kept as typed. %track:3% pads to 3 digits, %albumartist|artist% falls back.'),
       h('div.fld', null, h('span.lbl', null, 'Mode'), seg([['inplace', 'Rename in place'], ['move', 'Move to folder'], ['copy', 'Copy to folder (new files)']], st.mode, v => { st.mode = v; drawBase(); compute(); })),
       baseRow, inplaceNote,
       h('div.opts', null, h('label.ck', null, tidy, ' Remove folders left empty'), h('label.ck', null, over, ' Overwrite existing files')),

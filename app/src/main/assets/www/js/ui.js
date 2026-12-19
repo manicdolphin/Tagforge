@@ -74,19 +74,27 @@
     discogsToken: '', v1mode: 'update', artMax: 1200, artQuality: 0.9, padding: 2048, trackPad: 2, slash: '-', colon: ' -',
     skipHidden: true, saveArtName: 'cover.jpg',
     renamePatterns: [
-      '%albumartist|artist%/[%year% - ]%album%/[%disc%-]%track% - %title%',
+      '%albumartist|artist%/{%year% - }%album%/{%disc%-}%track% - %title%',
       '%track% - %artist% - %title%',
-      '[%disc%-]%track% - %title%',
+      '{%disc%-}%track% - %title%',
       '%artist% - %title%',
       '%artist~first%/%albumartist|artist%/%album%/%track% - %artist% - %title%'
     ],
     filenamePatterns: ['%track% - %artist% - %title%', '%artist% - %title%', '%track% - %title%', '%track% %title%', '%artist%/%album%/%track% - %title%', '%artist% - %album% - %track% - %title%'],
     statuses: ['Verified', 'Unverified', 'Needs check', 'Bootleg', 'Fan edit', 'Mislabelled', 'Duplicate', 'Needs editing'],
-    rename: { pattern: '%albumartist|artist%/[%year% - ]%album%/[%disc%-]%track% - %title%', mode: 'inplace', base: '', tidy: true, overwrite: false },
+    rename: { pattern: '%albumartist|artist%/{%year% - }%album%/{%disc%-}%track% - %title%', mode: 'inplace', base: '', tidy: true, overwrite: false },
     sort: 'album', filter: 'all', root: '', theme: 'dark'
   };
   let settings;
   try { settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('tf.settings') || '{}')); } catch (e) { settings = Object.assign({}, DEFAULTS); }
+  // v1.1: optional sections moved from [ ] to { } — convert the old built-in patterns
+  const OLD_PAT = { '%albumartist|artist%/[%year% - ]%album%/[%disc%-]%track% - %title%': '%albumartist|artist%/{%year% - }%album%/{%disc%-}%track% - %title%', '[%disc%-]%track% - %title%': '{%disc%-}%track% - %title%' };
+  if (!settings.patternsV2) {
+    settings.renamePatterns = (settings.renamePatterns || []).map(x => OLD_PAT[x] || x);
+    if (settings.rename && OLD_PAT[settings.rename.pattern]) settings.rename = Object.assign({}, settings.rename, { pattern: OLD_PAT[settings.rename.pattern] });
+    settings.patternsV2 = true;
+    try { localStorage.setItem('tf.settings', JSON.stringify(settings)); } catch (e) { /* ignore */ }
+  }
   function saveSettings() { try { localStorage.setItem('tf.settings', JSON.stringify(settings)); } catch (e) { /* ignore */ } }
 
   // ---------- IndexedDB ----------
