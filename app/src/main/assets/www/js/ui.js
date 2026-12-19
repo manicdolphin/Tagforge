@@ -71,7 +71,7 @@
 
   // ---------- settings ----------
   const DEFAULTS = {
-    discogsToken: '', v1mode: 'update', artMax: 1200, artQuality: 0.9, padding: 2048, trackPad: 2, slash: '-', colon: ' -',
+    discogsToken: '', v1mode: 'update', artMax: 1200, artQuality: 0.9, padding: 2048, trackPad: 2, discPad: 'auto', slash: '-', colon: ' -',
     skipHidden: true, saveArtName: 'cover.jpg',
     renamePatterns: [
       '%albumartist|artist%/{%year% - }%album%/{%disc%-}%track% - %title%',

@@ -62,13 +62,23 @@
     for (const nm of names.split('|')) {
       const key = nm.trim().toLowerCase();
       const x = vals[key];
-      if (x != null && String(x).trim() !== '') { val = String(x).trim(); if (!pad && (key === 'track' || key === 'disc')) pad = key === 'track' ? (o.trackPad || 0) : 0; break; }
+      if (x != null && String(x).trim() !== '') { val = String(x).trim(); if (!pad && key === 'track') pad = o.trackPad || 0; if (!pad && key === 'disc') pad = discWidth(vals, o); break; }
     }
     if (val && pad && /^\d+$/.test(val)) val = val.padStart(pad, '0');
     if (mod === 'upper') val = val.toUpperCase();
     else if (mod === 'lower') val = val.toLowerCase();
     else if (mod === 'first') val = val.replace(/^(the|a)\s+/i, '').charAt(0).toUpperCase();
     return cleanValue(val, o);
+  }
+
+  // disc padding: o.discPad = 0 | 2 | 'auto' (auto pads to 2 digits only for sets of 10+ discs;
+  // the set size comes from the disc total in the tag, or o.maxDisc = highest disc number among the files being renamed)
+  function discWidth(vals, o) {
+    if (o.discPad === 'auto' || o.discPad == null) {
+      const total = Math.max(parseInt(vals.disctotal, 10) || 0, o.maxDisc || 0, parseInt(vals.disc, 10) || 0);
+      return total >= 10 ? 2 : 0;
+    }
+    return +o.discPad || 0;
   }
 
   function formatPattern(pattern, fields, path, opts) {

@@ -125,7 +125,11 @@
     const prev = h('div.preview');
     const summary = h('div.psum');
     let plan = [], blocking = 0, timer;
-    const opts = () => ({ mode: st.mode, base: st.base, trackPad: +settings.trackPad, slash: settings.slash, colon: settings.colon });
+    // highest disc number per album among the selected files (for automatic disc padding)
+    const albKey = p => { const f = F(p); return (f.albumartist || f.artist || '') + '\u0001' + (f.album || Core.dirName(p)); };
+    const maxDisc = new Map();
+    paths.forEach(p => { const d = parseInt(Core.splitNum(F(p).disc).n, 10) || 0; const k = albKey(p); if (d > (maxDisc.get(k) || 0)) maxDisc.set(k, d); });
+    const opts = p => ({ mode: st.mode, base: st.base, trackPad: +settings.trackPad, discPad: settings.discPad == null ? 'auto' : settings.discPad, maxDisc: maxDisc.get(albKey(p)) || 0, slash: settings.slash, colon: settings.colon });
     const baseRow = h('div.baserow');
     const inplaceNote = h('p.muted.small', null, 'In-place mode keeps files in their current folder and only uses the part of the pattern after the last /. Choose “Move to folder” to organise files into Artist/Album folders.');
     const drawBase = () => {
@@ -141,8 +145,7 @@
     const over = h('input', { type: 'checkbox', checked: st.overwrite, onchange: e => { st.overwrite = e.target.checked; compute(); } });
     const schedule = () => { clearTimeout(timer); timer = setTimeout(compute, 220); };
     async function compute() {
-      const o = opts();
-      plan = paths.map(p => ({ from: p, to: (st.mode !== 'inplace' && !st.base) ? null : Core.targetPath(st.pattern, F(p), p, o) }));
+      plan = paths.map(p => ({ from: p, to: (st.mode !== 'inplace' && !st.base) ? null : Core.targetPath(st.pattern, F(p), p, opts(p)) }));
       const cnt = new Map();
       plan.forEach(x => { if (x.to) { const k = x.to.toLowerCase(); cnt.set(k, (cnt.get(k) || 0) + 1); } });
       const srcs = new Set(paths.map(p => p.toLowerCase()));
@@ -178,7 +181,7 @@
       await App.moveFiles(go, st.mode === 'copy' ? 'copy' : 'move', { tidy: st.mode !== 'copy' && st.tidy, overwrite: st.overwrite, label: `${st.mode === 'copy' ? 'Copy' : 'Rename'} ${go.length} file(s) · ${st.pattern}` });
     }
     const body = [
-      field('Pattern', pi.el, 'Use / to create folders. { } hides a section if a field inside is empty, e.g. %title%{ [%year%]}. Square brackets are kept as typed. %track:3% pads to 3 digits, %albumartist|artist% falls back.'),
+      field('Pattern', pi.el, 'Use / to create folders. { } hides a section if a field inside is empty, e.g. %title%{ [%year%]}. Square brackets are kept as typed. Disc numbers get a leading zero for sets of 10+ discs (change in Settings, or force with %disc:2%). %track:3% pads to 3 digits, %albumartist|artist% falls back.'),
       h('div.fld', null, h('span.lbl', null, 'Mode'), seg([['inplace', 'Rename in place'], ['move', 'Move to folder'], ['copy', 'Copy to folder (new files)']], st.mode, v => { st.mode = v; drawBase(); compute(); })),
       baseRow, inplaceNote,
       h('div.opts', null, h('label.ck', null, tidy, ' Remove folders left empty'), h('label.ck', null, over, ' Overwrite existing files')),
@@ -638,6 +641,7 @@
       field('Cover file name (Save to folder)', txt('saveArtName', 'cover.jpg')),
       h('div.sec-t', null, 'Renaming'),
       field('Pad track numbers to', sel('trackPad', [[0, 'No padding'], [2, '2 digits (01)'], [3, '3 digits (001)']])),
+      field('Pad disc numbers', sel('discPad', [['auto', 'Auto — only for sets of 10+ discs (01–12)'], [0, 'Never (1, 2, 3)'], [2, 'Always 2 digits (01, 02)']])),
       field('Replace / in values with', sel('slash', [['-', '-  (AC-DC)'], ['_', '_  (AC_DC)'], ['', 'nothing (ACDC)'], [' ', 'space']])),
       field('Replace : in values with', sel('colon', [[' -', '" -"  (Title - Subtitle)'], ['', 'nothing'], ['_', '_']])),
       h('div.sec-t', null, 'Archive'),
