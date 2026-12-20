@@ -114,13 +114,22 @@
     pic.picType = img.type;
     return pic;
   }
-  function folderPicker(paths, onPick) {
-    folderImages(paths).then(list => {
-      if (!list.length) { toast('No images in this folder or a Scans folder'); return; }
-      if (list.length === 1) { loadFolderImage(list[0]).then(onPick).catch(e => toast(e.message, 'err')); return; }
+  let folderBusy = false;
+  function folderPicker(paths, onPick, button) {
+    if (folderBusy) return;
+    folderBusy = true;
+    const b = button && button.closest ? button.closest('button') : null;
+    const lbl = b && b.querySelector('span');
+    const was = lbl ? lbl.textContent : '';
+    if (b) { b.disabled = true; if (lbl) lbl.textContent = 'Looking…'; }
+    const done = () => { folderBusy = false; if (b) { b.disabled = false; if (lbl) lbl.textContent = was; } };
+    folderImages(paths).then(async list => {
+      if (!list.length) { done(); toast('No images in this folder or a Scans folder'); return; }
+      if (list.length === 1) { if (lbl) lbl.textContent = 'Loading…'; try { onPick(await loadFolderImage(list[0])); } catch (e) { toast(e.message, 'err'); } done(); return; }
+      done();
       const s = sheet('Images in this folder', [h('div.artgrid', null, list.map(im => h('button.acell', { type: 'button', onclick: async () => { try { const pic = await loadFolderImage(im); s.close(); onPick(pic); } catch (e) { toast(e.message, 'err'); } } },
         h('img', { src: Native.rawUrl(im.path), loading: 'lazy' }), h('span.src', null, ID3.PIC_TYPES[im.type]), h('span.cap', null, im.name))))], null, { wide: true });
-    });
+    }).catch(e => { done(); toast(e.message, 'err'); });
   }
   async function embedFolderArt(paths) {
     let onlyMissing = true;
@@ -339,7 +348,7 @@
     const prev = h('div.preview');
     const summary = h('div.psum');
     const sel = (opts, v, on) => { const s = h('select', null, opts.map(([k, l]) => h('option', { value: k }, l))); s.value = v; s.onchange = () => on(s.value); return s; };
-    const ordered = paths;
+    let ordered = paths.slice();
     function fn(f, i, fileIdx) {
       const out = {};
       if (op === 'number') {
@@ -378,7 +387,15 @@
         number: [h('div.row2', null, field('Start at', h('input', { type: 'number', value: st.start, min: 0, oninput: e => { st.start = +e.target.value || 1; compute(); } })),
           h('label.ck', null, h('input', { type: 'checkbox', checked: st.total, onchange: e => { st.total = e.target.checked; compute(); } }), ' Write total (3/12)'),
           h('label.ck', null, h('input', { type: 'checkbox', checked: st.perDisc, onchange: e => { st.perDisc = e.target.checked; compute(); } }), ' Restart per disc')),
-          h('p.muted.small', null, 'Numbers follow the order of the list (sort the list first).')],
+          h('div.sec-t', null, 'Order'),
+          h('div.chips', null,
+            h('button.chip', { type: 'button', onclick: () => sortBy('track') }, 'By current number'),
+            h('button.chip', { type: 'button', onclick: () => sortBy('name') }, 'By file name'),
+            h('button.chip', { type: 'button', onclick: () => sortBy('title') }, 'By title'),
+            h('button.chip', { type: 'button', onclick: () => sortBy('mtime') }, 'By date modified'),
+            h('button.chip', { type: 'button', onclick: () => { ordered.reverse(); compute(); } }, 'Reverse'),
+            h('button.chip', { type: 'button', onclick: () => { ordered = paths.slice(); compute(); } }, 'Reset')),
+          h('p.muted.small', null, 'Drag the ≡ handle (or use the arrows) to put the tracks in order, then apply.')],
         replace: [field('Field', sel([['*', 'All main fields'], ...TEXT_FIELDS], st.field, v => { st.field = v; compute(); })),
           h('div.row2', null, field('Find', h('input', { type: 'text', value: st.find, oninput: e => { st.find = e.target.value; compute(); } })), field('Replace with', h('input', { type: 'text', value: st.repl, oninput: e => { st.repl = e.target.value; compute(); } }))),
           h('div.opts', null, h('label.ck', null, h('input', { type: 'checkbox', checked: st.regex, onchange: e => { st.regex = e.target.checked; compute(); } }), ' Regular expression'),
@@ -391,11 +408,71 @@
       };
       opBox.replaceChildren(...parts[op]);
     }
+    const collN = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    function sortBy(k) {
+      const E = p => S().by.get(p) || { f: {} };
+      const cmp = {
+        track: (a, b) => ((+Core.splitNum(F(a).disc).n || 1) - (+Core.splitNum(F(b).disc).n || 1)) || ((+Core.splitNum(F(a).track).n || 9999) - (+Core.splitNum(F(b).track).n || 9999)) || collN.compare(Core.baseName(a), Core.baseName(b)),
+        name: (a, b) => collN.compare(Core.baseName(a), Core.baseName(b)),
+        title: (a, b) => collN.compare(F(a).title || Core.baseName(a), F(b).title || Core.baseName(b)),
+        mtime: (a, b) => E(a).mtime - E(b).mtime
+      }[k];
+      ordered.sort(cmp);
+      compute();
+    }
+    // reorderable list for numbering: drag the handle, or use the arrows
+    function orderList() {
+      const rows = ordered.map((p, i) => {
+        const f = F(p);
+        const num = h('span.onum');
+        const r = h('div.orow', { 'data-p': p },
+          h('button.ohandle', { type: 'button', 'aria-label': 'Drag to reorder' }, '≡'),
+          num,
+          h('div.ometa', null, h('div.t1', null, f.title || Core.baseName(p)), h('div.t2.mono', null, Core.baseName(p) + (f.track ? ` · now ${f.track}` : ''))),
+          h('button.icon-btn', { type: 'button', 'aria-label': 'Move up', disabled: i === 0, onclick: () => { const j = ordered.indexOf(p); if (j > 0) { [ordered[j - 1], ordered[j]] = [ordered[j], ordered[j - 1]]; compute(); } } }, '▲'),
+          h('button.icon-btn', { type: 'button', 'aria-label': 'Move down', disabled: i === ordered.length - 1, onclick: () => { const j = ordered.indexOf(p); if (j < ordered.length - 1) { [ordered[j + 1], ordered[j]] = [ordered[j], ordered[j + 1]]; compute(); } } }, '▼'));
+        r._num = num;
+        return r;
+      });
+      const renumber = () => {
+        const order = [...prev.querySelectorAll('.orow')].map(x => x.dataset.p);
+        prev.querySelectorAll('.orow').forEach((x, i) => {
+          const ch = fn(F(x.dataset.p), i, i);
+          x._num.textContent = (ch.track || '').split('/')[0] || String(i + 1);
+          x.classList.toggle('same', ch.track === F(x.dataset.p).track);
+        });
+        return order;
+      };
+      prev.replaceChildren(...rows);
+      renumber();
+      // dragging
+      rows.forEach(r => {
+        const hd = r.querySelector('.ohandle');
+        let active = false, scrollT = null;
+        hd.addEventListener('pointerdown', ev => { active = true; hd.setPointerCapture(ev.pointerId); r.classList.add('drag'); ev.preventDefault(); });
+        hd.addEventListener('pointermove', ev => {
+          if (!active) return;
+          const y = ev.clientY;
+          const prevEl = r.previousElementSibling, nextEl = r.nextElementSibling;
+          if (prevEl) { const b = prevEl.getBoundingClientRect(); if (y < b.top + b.height / 2) { prev.insertBefore(r, prevEl); renumber(); } }
+          if (nextEl) { const b = nextEl.getBoundingClientRect(); if (y > b.top + b.height / 2) { prev.insertBefore(nextEl, r); renumber(); } }
+          const box = prev.getBoundingClientRect();
+          clearInterval(scrollT);
+          if (y < box.top + 40) scrollT = setInterval(() => (prev.scrollTop -= 12), 30);
+          else if (y > box.bottom - 40) scrollT = setInterval(() => (prev.scrollTop += 12), 30);
+        });
+        const end = () => { if (!active) return; active = false; clearInterval(scrollT); r.classList.remove('drag'); ordered = renumber(); compute(); };
+        hd.addEventListener('pointerup', end);
+        hd.addEventListener('pointercancel', end);
+      });
+    }
     let changes = [];
     function compute() {
       changes = ordered.map((p, i) => ({ p, ch: fn(F(p), i, i) }));
+      if (op === 'number') changes.forEach(c => { if (c.ch.track === F(c.p).track) c.ch = {}; });
       const n = changes.filter(c => Object.keys(c.ch).length).length;
       summary.textContent = `${n} of ${ordered.length} files change`;
+      if (op === 'number') { orderList(); s.setFoot([btn('Cancel', () => s.close()), btn(`Apply to ${n}`, apply, { cls: 'primary', icon: 'check', disabled: !n })]); return; }
       prev.replaceChildren(...changes.filter(c => Object.keys(c.ch).length).slice(0, 300).map(c => h('div.pv.ok', null,
         h('div.old.mono', null, Core.baseName(c.p)),
         h('div.kvs', null, Object.entries(c.ch).map(([k, v]) => h('span.kvp', null, h('b', null, ID3.FIELD[k].label + ': '), h('s.muted', null, F(c.p)[k] || '∅'), ' → ', v || '∅'))))));
@@ -740,7 +817,7 @@
       h('div.row-btns', null,
         btn('Re-read every file', () => { s.close(); App.scan({ full: true }); }, { icon: 'refresh', cls: 'small' }),
         btn('Clear thumbnail cache', async () => { await UI.DB.clear('thumbs'); toast('Thumbnails cleared'); }, { cls: 'small ghost' })),
-      h('p.muted.small', null, 'TagForge 1.5 · writes ID3v2.3 · tags are read from a local cache and only changed files are re-read on rescan.')
+      h('p.muted.small', null, 'TagForge 1.6 · writes ID3v2.3 · tags are read from a local cache and only changed files are re-read on rescan.')
     ], [btn('Done', () => s.close(), { cls: 'primary' })]);
   }
 
