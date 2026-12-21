@@ -52,6 +52,20 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
             true
         }
         "roots" -> roots()
+        "listAudio" -> listAudio(File(a.getString("path")), a.optBoolean("recursive", true), a.optBoolean("skipHidden", true))
+        "sourceTags" -> sourceTags(File(a.getString("path")))
+        "convert" -> {
+            val out = File(a.getString("out"))
+            var last = 0L
+            val r = Converter.convert(File(a.getString("path")), out, b64(a.optString("tag", "")), a.optInt("quality", 0)) { frac ->
+                val now = System.currentTimeMillis()
+                if (now - last > 200) { last = now; main.post { web.evaluateJavascript("window.Conv&&Conv._progress($frac)", null) } }
+            }
+            mediaScan(out.absolutePath)
+            JSONObject().put("out", out.absolutePath).put("size", r.bytes).put("mtime", out.lastModified()).put("seconds", r.seconds).put("rate", r.sampleRate)
+        }
+        "cancelConvert" -> { Converter.cancelled = true; true }
+        "lameVersion" -> Lame.version()
         "listDir" -> listDir(File(a.getString("path")))
         "scan" -> scan(File(a.getString("path")), a.optBoolean("skipHidden", true))
         "exists" -> {
@@ -113,6 +127,33 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
     }
 
     /** Tell Android's media index about changed/moved files so other music apps see the new tags and names. */
+    private val CONVERTIBLE = Regex(".*\\.(flac|m4a|mp4|m4b|aac)$", RegexOption.IGNORE_CASE)
+
+    /** FLAC / M4A files under a folder: [[path, size, mtime], ...] */
+    private fun listAudio(root: File, recursive: Boolean, skipHidden: Boolean): JSONArray {
+        val out = JSONArray()
+        val stack = ArrayDeque<File>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val d = stack.removeLast()
+            val list = d.listFiles() ?: continue
+            for (f in list.sortedBy { it.name.lowercase() }) {
+                if (skipHidden && f.name.startsWith(".")) continue
+                if (f.isDirectory) { if (recursive) stack.addLast(f) }
+                else if (CONVERTIBLE.matches(f.name)) out.put(JSONArray().put(f.absolutePath).put(f.length()).put(f.lastModified()))
+            }
+        }
+        return out
+    }
+
+    private fun sourceTags(f: File): JSONObject {
+        val t = SourceTags.read(f)
+        val pairs = JSONArray(); t.pairs.forEach { pairs.put(JSONArray().put(it.first).put(it.second)) }
+        val pics = JSONArray()
+        t.pics.forEach { pics.put(JSONObject().put("type", it.type).put("mime", it.mime).put("desc", it.desc).put("data", Base64.encodeToString(it.data, Base64.NO_WRAP))) }
+        return JSONObject().put("pairs", pairs).put("pics", pics)
+    }
+
     private fun mediaScan(vararg paths: String) {
         try {
             MediaScannerConnection.scanFile(act, arrayOf(*paths), null, null)

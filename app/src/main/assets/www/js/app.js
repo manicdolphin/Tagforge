@@ -556,7 +556,8 @@
         h('span', null, 'Size'), h('span', null, Core.fmtSize(e.size)),
         h('span', null, 'Audio'), h('span', null, [Core.fmtDur(e.dur), e.kbps ? `${e.kbps} kbps ${e.vbr ? 'VBR' : 'CBR'}` : '', e.sr ? `${(e.sr / 1000).toFixed(1)} kHz` : '', e.ch].filter(Boolean).join(' · ')),
         e.enc ? h('span', null, 'Encoder') : null, e.enc ? h('span', null, e.enc) : null,
-        h('span', null, 'Tags'), h('span', null, ver + (e.v1 ? ' + ID3v1' : '') + (e.ver && e.ver !== 3 ? ' — will be saved as v2.3' : ''))),
+        h('span', null, 'Tags'), h('span', null, ver + (e.v1 ? ' + ID3v1' : '') + (e.ver && e.ver !== 3 ? ' — will be saved as v2.3' : ''),
+          e.ver && e.ver !== 3 ? h('button.linkbtn', { type: 'button', onclick: () => upgradeTags([e.p]) }, 'Upgrade now') : null)),
       audio);
   }
   function batchInfoBlock() {
@@ -615,6 +616,16 @@
     S.by.set(p, ne);
     S.session.add(p);
     return ne;
+  }
+
+  // rewrite tags as ID3v2.3 without changing any field
+  async function upgradeTags(paths) {
+    const todo = paths.filter(p => { const e = S.by.get(p); return e && e.ver !== 3 && !e.err; });
+    if (!todo.length) { toast('All selected files already have ID3v2.3 tags'); return; }
+    const skipped = paths.length - todo.length;
+    await modifyFiles(todo, () => {}, `Upgrade to ID3v2.3 (${todo.length} files)`);
+    if (skipped) toast(`${todo.length} upgraded · ${skipped} already v2.3`, 'ok');
+    if (S.ed) openEditor(S.ed.paths);
   }
 
   async function modifyFiles(paths, mutate, label) {
@@ -799,6 +810,7 @@
     $('#rootBtn').onclick = chooseRoot;
     $('#welcomeBtn').onclick = chooseRoot;
     $('#rescanBtn').onclick = () => scan();
+    $('#convertBtn').onclick = () => Dialogs.convert();
     $('#historyBtn').onclick = () => Dialogs.history();
     $('#settingsBtn').onclick = () => Dialogs.settings();
     $('#selectBtn').onclick = () => { S.selMode = !S.selMode; if (!S.selMode) S.sel.clear(); renderList(); updateSelBar(); };
@@ -829,7 +841,7 @@
   }
 
   window.App = {
-    S, scan, readMany, refresh, openEditor, closeEditor, modifyFiles, moveFiles, Journal, orderedSel, exitSel, setRoot, entryFrom,
+    S, scan, readMany, refresh, openEditor, closeEditor, modifyFiles, moveFiles, upgradeTags, Journal, orderedSel, exitSel, setRoot, entryFrom,
     onBack() {
       const top = UI.topSheet();
       if (top) { top.close(); return true; }

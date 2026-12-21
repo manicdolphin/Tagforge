@@ -38,3 +38,8 @@ Discogs search needs a free personal access token: discogs.com → Settings → 
 ## Layout
 - `app/src/main/assets/www/` — the app UI and tag engine (`js/id3.js` reader/writer, `js/mpeg.js` duration/bitrate, `js/core.js` patterns & matching).
 - `app/src/main/java/.../` — Android host: WebView, file access (`FsServer`), writes/renames/HTTP (`NativeBridge`), tag region rewrite + backups (`Id3Io`).
+
+
+## Convert to MP3
+
+The ⇄ button converts FLAC and M4A (AAC/ALAC) to VBR MP3 (V0 by default) with LAME 3.100, built from source in `app/src/main/cpp/lame` (LGPL, see `app/src/main/cpp/lame/COPYING`). Tags and artwork are carried into ID3v2.3, and each file gets a LAME header so playback is gapless and sample-exact.

@@ -510,6 +510,7 @@
       item('flag', 'Flag (archive status)', () => flag(paths)),
       item('tools', 'Number tracks', () => tools(paths, 'number')),
       item('tools', 'Find & replace / case / copy field', () => tools(paths, 'replace')),
+      item('tag', 'Upgrade tags to ID3v2.3', () => App.upgradeTags(paths), 'Rewrites v2.2 / v2.4 / v1-only tags as v2.3; nothing else changes'),
       item('refresh', 'Re-read tags from disk', () => App.readMany(paths, 'Re-reading')),
       item('x', 'Clear selection', () => App.exitSel())
     ], null, { small: true });
@@ -821,5 +822,134 @@
     ], [btn('Done', () => s.close(), { cls: 'primary' })]);
   }
 
-  window.Dialogs = { folderPicker, embedFolderArt, rename, fromFilename, flag, tools, selMenu, artwork, artFromUrl, lookup, history, settings: settingsDlg };
+
+  // ---------- CONVERT FLAC / M4A -> MP3 (LAME VBR) ----------
+  // Vorbis / iTunes keys -> TagForge fields (keys compared without spaces, underscores or case)
+  const CONV_MAP = {
+    TITLE: 'title', ARTIST: 'artist', ALBUM: 'album', ALBUMARTIST: 'albumartist', DATE: 'year', YEAR: 'year', GENRE: 'genre', COMPOSER: 'composer',
+    COMMENT: 'comment', DESCRIPTION: 'comment', SUBTITLE: 'subtitle', REMIXER: 'remixer', MIXARTIST: 'remixer', GROUPING: 'grouping',
+    LABEL: 'label', ORGANIZATION: 'label', PUBLISHER: 'label', CATALOGNUMBER: 'catalog', BARCODE: 'barcode', UPC: 'barcode',
+    RELEASECOUNTRY: 'country', RELEASETYPE: 'releasetype', MUSICBRAINZALBUMTYPE: 'releasetype', MUSICBRAINZALBUMRELEASECOUNTRY: 'country', MEDIA: 'media', DISCSUBTITLE: 'discsubtitle', SETSUBTITLE: 'discsubtitle',
+    COMPILATION: 'compilation', ORIGINALYEAR: 'origyear', ORIGINALDATE: 'origyear', BPM: 'bpm', INITIALKEY: 'key', KEY: 'key', MOOD: 'mood',
+    ISRC: 'isrc', LANGUAGE: 'language', CONDUCTOR: 'conductor', LYRICIST: 'lyricist', COPYRIGHT: 'copyright', ENCODEDBY: 'encodedby',
+    LYRICS: 'lyrics', UNSYNCEDLYRICS: 'lyrics', ARTISTSORT: 'sortartist', ALBUMARTISTSORT: 'sortalbumartist', ALBUMSORT: 'sortalbum', TITLESORT: 'sorttitle',
+    MUSICBRAINZALBUMID: 'mb_albumid', MUSICBRAINZRELEASEGROUPID: 'mb_releasegroupid', MUSICBRAINZRELEASETRACKID: 'mb_trackid',
+    MUSICBRAINZTRACKID: 'mb_recordingid', MUSICBRAINZRECORDINGID: 'mb_recordingid', MUSICBRAINZARTISTID: 'mb_artistid', MUSICBRAINZALBUMARTISTID: 'mb_albumartistid',
+    DISCOGSRELEASEID: 'discogs_release', ARCHIVESTATUS: 'status', ARCHIVENOTE: 'note'
+  };
+  const CONV_SKIP = /^(REPLAYGAIN.*|R128.*|ENCODER|ENCODERSETTINGS|ENCODING|ITUNSMPB|ITUNNORM|ITUNESCDDB.*|TRACKTOTAL|TOTALTRACKS|DISCTOTAL|TOTALDISCS|TRACKNUMBER|DISCNUMBER|LENGTH|WAVEFORMATEXTENSIBLECHANNELMASK|CUESHEET|LOG|ACCURATERIP.*)$/;
+  const normKey = k => String(k).toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  function convTag(src) {
+    const t = ID3.emptyTag();
+    const pairs = src.pairs || [];
+    const val = k => { const p = pairs.find(x => normKey(x[0]) === k); return p ? p[1] : ''; };
+    // track / disc with optional totals in separate keys
+    const num = (nk, tk1, tk2) => { let v = val(nk); if (v && !v.includes('/')) { const t2 = val(tk1) || val(tk2); if (t2) v = `${v}/${t2}`; } return v; };
+    const track = num('TRACKNUMBER', 'TRACKTOTAL', 'TOTALTRACKS'), disc = num('DISCNUMBER', 'DISCTOTAL', 'TOTALDISCS');
+    if (track) ID3.setField(t, 'track', track);
+    if (disc) ID3.setField(t, 'disc', disc);
+    const seen = new Set();
+    for (const [k0, v] of pairs) {
+      if (v == null || v === '') continue;
+      const k = normKey(k0);
+      if (CONV_SKIP.test(k)) continue;
+      const f = CONV_MAP[k];
+      if (f) {
+        if (seen.has(f)) { // repeated Vorbis fields (e.g. two ARTIST lines) join like most taggers
+          if (['artist', 'composer', 'genre', 'albumartist', 'lyricist', 'conductor', 'remixer'].includes(f)) ID3.setField(t, f, ID3.getField(t, f) + '; ' + v);
+          continue;
+        }
+        seen.add(f);
+        ID3.setField(t, f, f === 'origyear' ? String(v).slice(0, 4) : v);
+      } else if (!ID3.getTXXX(t, k0)) ID3.setTXXX(t, k0, v); // keep anything else as a custom field
+    }
+    const pics = src.pics || [];
+    pics.forEach((p, i) => {
+      let type = p.type;
+      if (pics.length === 1 && (type === 0 || type == null)) type = 3; // a lone "Other" picture is the cover
+      ID3.setPicture(t, { mime: p.mime, picType: type, desc: p.desc || '', data: Native.b64ToBytes(p.data) });
+    });
+    return t;
+  }
+
+  async function convert() {
+    const st = { dir: settings.convDir || settings.root || '', recursive: settings.convRecursive !== false, dest: settings.convDest || 'beside', out: settings.convOut || '', q: settings.convQ != null ? settings.convQ : 0, files: [], exists: [] };
+    const dirL = h('span.mono.grow');
+    const outL = h('span.mono.grow');
+    const outRow = h('div.baserow', null, h('span.lbl', null, 'Into'), outL, btn('Choose', async () => { const p = await UI.pickFolder('Save MP3s into', st.out || st.dir); if (p) { st.out = p; await load(); } }, { icon: 'folder', cls: 'small' }));
+    const list = h('div.preview');
+    const summary = h('div.psum');
+    const target = p => {
+      const base = Core.baseName(p).replace(/\.[^.]+$/, '') + '.mp3';
+      if (st.dest === 'beside' || !st.out) return Core.dirName(p) + '/' + base;
+      const rel = Core.dirName(p).slice(st.dir.length).replace(/^\/+/, '');
+      return st.out + (rel ? '/' + rel : '') + '/' + base;
+    };
+    async function load() {
+      dirL.textContent = st.dir || 'Choose a folder';
+      outL.textContent = st.out || 'Choose a folder';
+      outRow.hidden = st.dest !== 'folder';
+      if (!st.dir) { list.replaceChildren(h('div.muted.pad', null, 'Choose the folder that holds your FLAC or M4A files.')); return draw(); }
+      list.replaceChildren(h('div.muted.pad', null, 'Looking…'));
+      try { st.files = await Native.call('listAudio', { path: st.dir, recursive: st.recursive, skipHidden: settings.skipHidden }); }
+      catch (e) { list.replaceChildren(h('div.err.pad', null, e.message)); st.files = []; return draw(); }
+      st.exists = st.files.length ? await Native.call('exists', { paths: st.files.map(f => target(f[0])) }) : [];
+      draw();
+    }
+    function draw() {
+      const todo = st.files.filter((f, i) => !st.exists[i]);
+      const flac = st.files.filter(f => /\.flac$/i.test(f[0])).length;
+      summary.textContent = st.files.length ? `${st.files.length} file${st.files.length > 1 ? 's' : ''} (${flac} FLAC, ${st.files.length - flac} M4A/AAC)` + (todo.length < st.files.length ? ` · ${st.files.length - todo.length} already converted, skipped` : '') : '';
+      if (st.dir) list.replaceChildren(...(st.files.length ? st.files.slice(0, 400).map((f, i) => h('div.pv' + (st.exists[i] ? '.skip' : '.ok'), null,
+        h('div.old.mono', null, f[0].slice(st.dir.length + 1) || Core.baseName(f[0])),
+        h('div.new.mono', null, st.exists[i] ? 'MP3 already there — skipped' : '→ ' + (st.dest === 'beside' ? Core.baseName(target(f[0])) : target(f[0]))))) : [h('div.muted.pad', null, 'No FLAC or M4A files in this folder' + (st.recursive ? ' or its subfolders.' : '.'))]));
+      s.setFoot([btn('Cancel', () => s.close()), btn(`Convert ${todo.length}`, () => run(todo), { cls: 'primary', icon: 'convert', disabled: !todo.length || (st.dest === 'folder' && !st.out) })]);
+    }
+    async function run(todo) {
+      Object.assign(settings, { convDir: st.dir, convRecursive: st.recursive, convDest: st.dest, convOut: st.out, convQ: st.q }); saveSettings();
+      s.close();
+      const pr = UI.progress('Converting', todo.length);
+      const fails = [], made = [];
+      let cur = 0;
+      window.Conv = { _progress: f => pr.set(cur + Math.min(0.999, f), `Converting ${Core.baseName(todo[cur][0])}`) };
+      const t0 = Date.now();
+      for (cur = 0; cur < todo.length; cur++) {
+        if (pr.cancelled) break;
+        const src = todo[cur][0];
+        pr.set(cur, `Converting ${Core.baseName(src)}`);
+        try {
+          const tags = await Native.call('sourceTags', { path: src });
+          const bytes = ID3.build(convTag(tags), { padding: settings.padding });
+          const r = await Native.call('convert', { path: src, out: target(src), tag: Native.bytesToB64(bytes), quality: st.q });
+          made.push(r.out);
+        } catch (e) {
+          if (/Stopped/.test(e.message)) break;
+          fails.push(`${Core.baseName(src)}: ${e.message}`);
+        }
+      }
+      window.Conv = null;
+      pr.done();
+      const secs = Math.round((Date.now() - t0) / 1000);
+      // pick up new MP3s that are inside the scanned music folder
+      const inRoot = made.filter(p => settings.root && p.startsWith(settings.root + '/'));
+      if (inRoot.length) await App.readMany(inRoot, 'Reading new MP3s');
+      if (fails.length) sheet(`${fails.length} file${fails.length > 1 ? 's' : ''} not converted`, [h('p.muted', null, `${made.length} converted. These failed:`), h('div.errlist', null, fails.map(f => h('div.mono.small', null, f)))], [btn('OK', () => UI.topSheet().close(), { cls: 'primary' })]);
+      else toast(`Converted ${made.length} file${made.length === 1 ? '' : 's'} in ${secs >= 60 ? Math.floor(secs / 60) + ' min ' : ''}${secs % 60} s`, 'ok', 5000);
+    }
+    const qSel = h('select', { onchange: ev => { st.q = +ev.target.value; } }, [[0, 'V0 — best (~245 kbps)'], [1, 'V1 (~225 kbps)'], [2, 'V2 (~190 kbps)']].map(([v, l]) => h('option', { value: String(v) }, l)));
+    qSel.value = String(st.q);
+    const s = sheet('Convert to MP3', [
+      h('p.muted.small', null, 'Converts FLAC and M4A (AAC / ALAC) files to VBR MP3 with LAME. Tags and artwork are copied into ID3v2.3, and each MP3 gets a LAME header for gapless playback. The originals are not changed.'),
+      h('div.baserow', null, h('span.lbl', null, 'From'), dirL, btn('Choose', async () => { const p = await UI.pickFolder('Folder with FLAC / M4A files', st.dir || settings.root); if (p) { st.dir = p; await load(); } }, { icon: 'folder', cls: 'small' })),
+      h('label.ck', null, h('input', { type: 'checkbox', checked: st.recursive, onchange: ev => { st.recursive = ev.target.checked; load(); } }), ' Include subfolders'),
+      field('Save the MP3s', seg([['beside', 'Next to each original'], ['folder', 'In another folder']], st.dest, v => { st.dest = v; load(); })),
+      outRow,
+      field('Quality', qSel, 'V0 matches the lame -V 0 preset.'),
+      h('div.sec-t', null, 'Files ', summary), list
+    ], [], { wide: true });
+    load();
+  }
+
+  window.Dialogs = { convert, folderPicker, embedFolderArt, rename, fromFilename, flag, tools, selMenu, artwork, artFromUrl, lookup, history, settings: settingsDlg };
 })();

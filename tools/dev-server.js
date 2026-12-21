@@ -174,6 +174,27 @@ const methods = {
   writeFile: ({ path: p, b64 }) => { fs.writeFileSync(p, Buffer.from(b64, 'base64')); return true; },
   openUrl: ({ url }) => { console.log('[openUrl]', url); return true; },
   purgeBackups: () => true,
+  // converter emulation: tags via the real Kotlin SourceTags (TAGS_CP), audio via ffmpeg's libmp3lame (the app uses its bundled LAME)
+  listAudio: ({ path: d, recursive, skipHidden }) => {
+    const out = [];
+    const walk = dir => { for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (skipHidden && e.name.startsWith('.')) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (recursive) walk(p); } else if (/\.(flac|m4a|mp4|m4b|aac)$/i.test(e.name)) { const st = fs.statSync(p); out.push([p, st.size, Math.floor(st.mtimeMs)]); }
+    } };
+    walk(d); return out;
+  },
+  sourceTags: ({ path: p }) => JSON.parse(require('child_process').execFileSync('java', ['-Dstdout.encoding=UTF-8', '-cp', process.env.TAGS_CP, 'TagsCliKt', p], { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).toString()),
+  convert: ({ path: p, out, tag, quality }) => {
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const tmp = out + '.audio.mp3';
+    require('child_process').execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', p, '-map', '0:a', '-map_metadata', '-1', '-c:a', 'libmp3lame', '-q:a', String(quality || 0), '-id3v2_version', '0', '-write_xing', '1', tmp]);
+    fs.writeFileSync(out, Buffer.concat([Buffer.from(tag, 'base64'), fs.readFileSync(tmp)]));
+    fs.unlinkSync(tmp);
+    const st = fs.statSync(out);
+    return { out, size: st.size, mtime: Math.floor(st.mtimeMs), seconds: 0, rate: 44100 };
+  },
+  cancelConvert: () => true,
   http: async ({ url, binary }) => {
     if (FIXTURES) {
       const key = url.replace(/[^a-z0-9]+/gi, '_').slice(0, 180);

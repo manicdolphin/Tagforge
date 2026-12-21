@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.18)
+project(tagforgelame C)
+file(GLOB LAME_SRC ${CMAKE_CURRENT_SOURCE_DIR}/lame/libmp3lame/*.c)
+add_library(lamejni SHARED lamejni.c ${LAME_SRC})
+target_include_directories(lamejni PRIVATE lame lame/include lame/libmp3lame)
+target_compile_definitions(lamejni PRIVATE HAVE_CONFIG_H)
+target_compile_options(lamejni PRIVATE -O3 -fno-strict-aliasing -w)
+target_link_libraries(lamejni m)

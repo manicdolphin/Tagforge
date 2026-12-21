@@ -136,7 +136,8 @@ body.selmode #selectBtn { background: var(--accbg); border-color: var(--acc); co
 .ed-foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg2); }
 .ed-foot #edDirty { flex: 1; font-size: 13px; }
 #editorPane.dirty #edDirty { color: var(--acc2); }
-.ed-actions { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 12px; scrollbar-width: none; }
+.ed-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 12px; }
+.kv .linkbtn { background: none; border: 0; color: var(--acc2); padding: 0 0 0 6px; font: inherit; text-decoration: underline; cursor: pointer; }
 .ed-actions .btn { padding: 7px 11px; font-size: 13px; }
 .ed-actions .btn .ic { width: 16px; height: 16px; }
 
@@ -222,6 +223,7 @@ label.ck { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor
 .preview { border: 1px solid var(--line); border-radius: var(--r); max-height: 46vh; overflow: auto; background: var(--bg); }
 .pv { padding: 8px 10px; border-bottom: 1px solid #1a1d22; display: flex; flex-direction: column; gap: 3px; position: relative; }
 .pv .old { color: var(--fg3); font-size: 12px; }
+.pv.skip { opacity: .5; }
 .pv .new { color: var(--fg); display: flex; align-items: flex-start; gap: 2px; }
 .pv .new .ic { width: 14px; height: 14px; color: var(--acc); margin-top: 1px; }
 .pv .badge { position: absolute; right: 8px; top: 7px; }
