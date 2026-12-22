@@ -127,7 +127,10 @@ function writeTag(p, tag, v1mode, v1, backupFile) {
 }
 
 let bseq = 0;
+let pendingHandoff = process.env.HANDOFF ? { paths: process.env.HANDOFF.split('|'), returnTo: 'com.manicdolphin.archiveplayer', label: 'Archive Player' } : null;
 const methods = {
+  takeHandoff: () => { const o = pendingHandoff; pendingHandoff = null; return o; },
+  handBack: a => { console.log('HANDBACK', JSON.stringify(a)); return true; },
   hasAccess: () => true,
   requestAccess: () => true,
   roots: () => [{ name: 'Test music', path: ROOT }],

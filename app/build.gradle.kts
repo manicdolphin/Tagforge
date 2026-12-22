@@ -11,8 +11,8 @@ android {
         applicationId = "com.manicdolphin.tagforge"
         minSdk = 30
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
         // LAME (MP3 encoder) is built from source for 64-bit and 32-bit ARM phones
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

@@ -66,6 +66,12 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
         }
         "cancelConvert" -> { Converter.cancelled = true; true }
         "lameVersion" -> Lame.version()
+        "takeHandoff" -> act.takeHandoff() ?: JSONObject.NULL
+        "handBack" -> {
+            fun list(k: String): List<String> { val ar = a.optJSONArray(k) ?: return emptyList(); return (0 until ar.length()).map { ar.getString(it) } }
+            main.post { act.handBack(a.getString("to"), list("changed"), list("renFrom"), list("renTo")) }
+            true
+        }
         "listDir" -> listDir(File(a.getString("path")))
         "scan" -> scan(File(a.getString("path")), a.optBoolean("skipHidden", true))
         "exists" -> {

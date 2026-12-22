@@ -432,10 +432,11 @@
     const n = ed.paths.length;
     const e0 = S.by.get(ed.paths[0]);
     const title = ed.single ? (e0 && e0.f.title) || Core.baseName(ed.paths[0]) : `${n.toLocaleString()} files`;
+    const ho = S.handoff;
     const head = h('div.ed-head', null,
-      h('button.icon-btn.only-narrow', { type: 'button', onclick: () => App.onBack(), title: 'Back' }, icon('back')),
-      h('div.ed-title', null, h('div.t1', null, title), h('div.t2', null, ed.single ? 'Edit tags' : 'Batch edit — changes apply to every selected file')),
-      h('button.icon-btn', { type: 'button', title: 'Close', onclick: () => { closeEditor(); } }, icon('x')));
+      h('button.icon-btn' + (ho ? '' : '.only-narrow'), { type: 'button', onclick: () => App.onBack(), title: 'Back' }, icon('back')),
+      h('div.ed-title', null, h('div.t1', null, title), h('div.t2', null, ho ? `From ${ho.label} · Done takes you back` : ed.single ? 'Edit tags' : 'Batch edit — changes apply to every selected file')),
+      ho ? h('button.btn.small.primary.handback', { type: 'button', onclick: finishHandoff }, icon('check'), h('span', null, 'Done')) : h('button.icon-btn', { type: 'button', title: 'Close', onclick: () => { closeEditor(); } }, icon('x')));
 
     const actions = h('div.ed-actions', null,
       btn('Rename', () => Dialogs.rename(ed.paths), { icon: 'rename' }),
@@ -710,6 +711,40 @@
     if (S.sel.has(from)) { S.sel.delete(from); S.sel.add(to); }
     if (S.session.has(from)) { S.session.delete(from); S.session.add(to); }
     if (e) { const ne = Object.assign({}, e, { p: to, mtime: r && r.mtime ? r.mtime : e.mtime }); S.by.set(to, ne); if (touched) touched.push(ne); }
+    if (S.handoff) S.handoff.cur.forEach((v, k) => { if (v === from) S.handoff.cur.set(k, to); });
+  }
+
+  // ---------- hand-off from Archive Player ----------
+  async function checkHandoff() {
+    let o = null;
+    try { o = await Native.call('takeHandoff'); } catch (e) { return false; }
+    if (!o || !o.paths || !o.paths.length) return false;
+    while (UI.topSheet()) UI.topSheet().close();
+    if (S.selMode) exitSel();
+    const all = o.paths, mp3 = all.filter(p => /\.mp3$/i.test(p));
+    S.handoff = { returnTo: o.returnTo, label: o.label || 'Archive Player', orig: mp3, cur: new Map(mp3.map(p => [p, p])), snap: new Map() };
+    if (!mp3.length) { toast('TagForge edits MP3 tags — this isn\u2019t an MP3 file', 'err', 4000); renderEditor(); return true; }
+    await readMany(mp3, 'Opening');
+    mp3.forEach(p => { const e = S.by.get(p); S.handoff.snap.set(p, e ? e.mtime + ':' + e.size : ''); });
+    setFiles(); refresh();
+    const ok = mp3.filter(p => S.by.has(p) && !S.by.get(p).err);
+    if (!ok.length) { toast('Couldn\u2019t open that file', 'err'); return true; }
+    if (all.length > mp3.length) toast(`${all.length - mp3.length} non-MP3 file${all.length - mp3.length > 1 ? 's' : ''} left out`);
+    await openEditor(ok);
+    return true;
+  }
+  async function finishHandoff() {
+    const ho = S.handoff; if (!ho) return;
+    if (anyDirty() && !(await UI.confirmBox('Discard changes?', 'You have unsaved changes in the editor.', 'Discard', true))) return;
+    S.handoff = null;
+    const changed = [], renFrom = [], renTo = [];
+    ho.cur.forEach((now, orig) => {
+      if (now !== orig) { renFrom.push(orig); renTo.push(now); }
+      const e = S.by.get(now);
+      if (now !== orig || !e || ho.snap.get(orig) !== e.mtime + ':' + e.size) changed.push(now);
+    });
+    closeEditor();
+    if (ho.returnTo) Native.call('handBack', { to: ho.returnTo, changed, renFrom, renTo }).catch(() => {});
   }
 
   // ---------- journal / undo ----------
@@ -837,6 +872,7 @@
     await Journal.load();
     setFiles(); refresh(); renderEditor(); welcome();
     const ok = await checkAccess();
+    if (ok && await checkHandoff()) return;
     if (ok && settings.root) scan({ quiet: true });
   }
 
@@ -846,11 +882,12 @@
       const top = UI.topSheet();
       if (top) { top.close(); return true; }
       if (document.querySelector('.progress')) return true;
+      if (S.handoff) { finishHandoff(); return true; }
       if (S.ed && !wide()) { closeEditor(); return true; }
       if (S.selMode) { exitSel(); return true; }
       return false;
     },
-    async onResume() { const ok = await checkAccess(); if (ok && settings.root && !S.files.length) scan({ quiet: true }); }
+    async onResume() { if (await checkHandoff()) return; const ok = await checkAccess(); if (ok && settings.root && !S.files.length) scan({ quiet: true }); }
   };
   document.addEventListener('DOMContentLoaded', init);
 })();

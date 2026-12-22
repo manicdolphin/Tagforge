@@ -13,6 +13,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.webkit.WebViewAssetLoader
 
 /**
@@ -86,7 +88,39 @@ class MainActivity : Activity() {
             }
         }
 
+        takeIntent(intent)
         web.loadUrl("https://$HOST/assets/www/index.html")
+    }
+
+    // ---- hand-off from Archive Player: open these files in the editor, then send the results back ----
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeIntent(intent)   // onResume follows and the page picks it up
+    }
+
+    private fun takeIntent(i: Intent?) {
+        if (i == null || i.action != ACTION_EDIT) return
+        val paths = i.getStringArrayListExtra("paths") ?: return
+        val o = JSONObject()
+        o.put("paths", JSONArray(paths.filter { it.startsWith("/") }))
+        o.put("returnTo", i.getStringExtra("returnTo") ?: "")
+        o.put("label", i.getStringExtra("returnLabel") ?: "")
+        pendingHandoff = o
+        i.action = null
+    }
+
+    fun takeHandoff(): JSONObject? { val o = pendingHandoff; pendingHandoff = null; return o }
+
+    /** Bring the calling app back to the front with what changed. */
+    fun handBack(pkg: String, changed: List<String>, from: List<String>, to: List<String>): Boolean {
+        if (pkg != PLAYER_PKG) return false
+        val i = Intent(PLAYER_ACTION).setClassName(PLAYER_PKG, "$PLAYER_PKG.MainActivity")
+            .putStringArrayListExtra("changed", ArrayList(changed))
+            .putStringArrayListExtra("from", ArrayList(from))
+            .putStringArrayListExtra("to", ArrayList(to))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try { startActivity(i); true } catch (e: Exception) { false }
     }
 
     fun openExternal(url: String) {
@@ -136,5 +170,9 @@ class MainActivity : Activity() {
     companion object {
         const val HOST = "appassets.androidplatform.net"
         const val REQ_FILE = 42
+        const val ACTION_EDIT = "com.manicdolphin.tagforge.EDIT"
+        const val PLAYER_PKG = "com.manicdolphin.archiveplayer"
+        const val PLAYER_ACTION = "com.manicdolphin.archiveplayer.TAGS_EDITED"
+        @Volatile var pendingHandoff: JSONObject? = null
     }
 }
