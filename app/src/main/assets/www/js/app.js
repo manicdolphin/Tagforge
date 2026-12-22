@@ -431,8 +431,8 @@
     }
     const n = ed.paths.length;
     const e0 = S.by.get(ed.paths[0]);
-    const title = ed.single ? (e0 && e0.f.title) || Core.baseName(ed.paths[0]) : `${n.toLocaleString()} files`;
-    const ho = S.handoff;
+        const ho = S.handoff;
+    const title = ed.single ? (e0 && e0.f.title) || Core.baseName(ed.paths[0]) : ho && e0 && e0.f.album ? `${e0.f.album} · ${n} tracks` : `${n.toLocaleString()} files`;
     const head = h('div.ed-head', null,
       h('button.icon-btn' + (ho ? '' : '.only-narrow'), { type: 'button', onclick: () => App.onBack(), title: 'Back' }, icon('back')),
       h('div.ed-title', null, h('div.t1', null, title), h('div.t2', null, ho ? `From ${ho.label} · Done takes you back` : ed.single ? 'Edit tags' : 'Batch edit — changes apply to every selected file')),
@@ -445,8 +445,9 @@
       btn('Flag', () => Dialogs.flag(ed.paths), { icon: 'flag' }),
       !ed.single ? btn('Tools', () => Dialogs.tools(ed.paths), { icon: 'tools' }) : null);
 
-    const body = h('div.ed-body', null, artBlock(), actions,
-      h('div.sec.first', null, h('div.sec-t', null, 'Main fields'), h('div.grid', null, ID3.FIELDS.filter(f => f.common).map(fieldEl))),
+    const hoT = hoTracks();
+    const body = h('div.ed-body', null, hoT && !ed.single ? hoT : null, artBlock(), actions,
+      h('div.sec' + (hoT && !ed.single ? '' : '.first'), null, h('div.sec-t', null, 'Main fields'), h('div.grid', null, ID3.FIELDS.filter(f => f.common).map(fieldEl))),
       detailsEl('more', 'More fields', ID3.FIELDS.filter(f => f.group === 'more').map(fieldEl)),
       detailsEl('flag', 'Archive status', ID3.FIELDS.filter(f => f.group === 'flag').map(fieldEl), true),
       detailsEl('ids', 'MusicBrainz / Discogs IDs', ID3.FIELDS.filter(f => f.group === 'ids').map(fieldEl)),
@@ -454,7 +455,7 @@
       ed.single ? fileInfoBlock() : batchInfoBlock());
     const foot = h('div.ed-foot', null, h('div#edDirty.muted'), btn('Revert', () => openEditor(ed.paths), { cls: 'ghost' }), btn(ed.single ? 'Save' : `Apply to ${n}`, saveEditor, { cls: 'primary', icon: 'check' }));
     const scrollTop = pane.querySelector('.ed-body') ? pane.querySelector('.ed-body').scrollTop : 0;
-    pane.replaceChildren(head, body, foot);
+    pane.replaceChildren(head, hoT && ed.single ? hoT : '', body, foot);
     if (pane._lastPaths === ed.paths) body.scrollTop = scrollTop;
     pane._lastPaths = ed.paths;
     updateEdFoot();
@@ -733,6 +734,37 @@
     await openEditor(ok);
     return true;
   }
+  // the files Archive Player sent, as they are now (renames followed), in track order
+  function hoGroup() {
+    const ho = S.handoff; if (!ho) return [];
+    const ps = [...ho.cur.values()].filter(p => S.by.has(p) && !S.by.get(p).err);
+    const key = p => { const f = S.by.get(p).f; return [Core.splitNum(f.disc).n || 1, Core.splitNum(f.track).n || 9999, Core.baseName(p).toLowerCase()]; };
+    return ps.sort((a, b) => { const x = key(a), y = key(b); return x[0] - y[0] || x[1] - y[1] || (x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : 0); });
+  }
+  async function hoOpen(paths) {
+    if (anyDirty() && !(await UI.confirmBox('Discard changes?', 'You have unsaved changes in the editor.', 'Discard', true))) return;
+    await openEditor(paths);
+    const b = $('#editorPane .ed-body'); if (b) b.scrollTop = 0;
+  }
+  function hoTracks() {
+    const ho = S.handoff, ed = S.ed;
+    if (!ho || !ed) return null;
+    const g = hoGroup();
+    if (g.length < 2) return null;
+    if (ed.single) {
+      const i = g.indexOf(ed.paths[0]);
+      const go = d => { const j = i + d; if (j >= 0 && j < g.length) hoOpen([g[j]]); };
+      return h('div.ho-nav', null,
+        h('button.icon-btn', { type: 'button', title: 'Previous track', disabled: i <= 0, onclick: () => go(-1) }, icon('back')),
+        h('button.ho-all', { type: 'button', onclick: () => hoOpen(g) }, h('span', null, `Track ${i + 1} of ${g.length}`), h('span.muted', null, ' · All tracks')),
+        h('button.icon-btn.flip', { type: 'button', title: 'Next track', disabled: i < 0 || i >= g.length - 1, onclick: () => go(1) }, icon('back')));
+    }
+    return h('div.sec.first.ho-list', null, h('div.sec-t', null, `Tracks · tap one to edit it on its own`),
+      g.map(p => { const f = S.by.get(p).f; return h('button.ho-trk', { type: 'button', onclick: () => hoOpen([p]) },
+        h('span.tno', null, Core.splitNum(f.track).n || '–'),
+        h('span.ho-t', null, h('span.t1', null, f.title || Core.baseName(p)), h('span.t2.muted', null, Core.baseName(p))),
+        icon('edit')); }));
+  }
   async function finishHandoff() {
     const ho = S.handoff; if (!ho) return;
     if (anyDirty() && !(await UI.confirmBox('Discard changes?', 'You have unsaved changes in the editor.', 'Discard', true))) return;
@@ -882,7 +914,7 @@
       const top = UI.topSheet();
       if (top) { top.close(); return true; }
       if (document.querySelector('.progress')) return true;
-      if (S.handoff) { finishHandoff(); return true; }
+      if (S.handoff) { const g = hoGroup(); if (S.ed && S.ed.single && g.length > 1) hoOpen(g); else finishHandoff(); return true; }
       if (S.ed && !wide()) { closeEditor(); return true; }
       if (S.selMode) { exitSel(); return true; }
       return false;
