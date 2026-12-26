@@ -84,7 +84,7 @@
     ],
     filenamePatterns: ['%track% - %artist% - %title%', '%artist% - %title%', '%track% - %title%', '%track% %title%', '%artist%/%album%/%track% - %title%', '%artist% - %album% - %track% - %title%'],
     statuses: ['Verified', 'Unverified', 'Needs check', 'Bootleg', 'Fan edit', 'Mislabelled', 'Duplicate', 'Needs editing'],
-    rename: { pattern: '%albumartist|artist%/{%year% - }%album%/{%disc%-}%track% - %title%', mode: 'inplace', base: '', tidy: true, overwrite: false },
+    rename: { pattern: '%albumartist|artist%/{%year% - }%album%/{%disc%-}%track% - %title%', mode: 'inplace', caseMode: 'keep', base: '', tidy: true, overwrite: false },
     sort: 'album', filter: 'all', root: '', theme: 'dark'
   };
   let settings;

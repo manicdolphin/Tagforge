@@ -207,7 +207,7 @@
     const albKey = p => { const f = F(p); return (f.albumartist || f.artist || '') + '\u0001' + (f.album || Core.dirName(p)); };
     const maxDisc = new Map();
     paths.forEach(p => { const d = parseInt(Core.splitNum(F(p).disc).n, 10) || 0; const k = albKey(p); if (d > (maxDisc.get(k) || 0)) maxDisc.set(k, d); });
-    const opts = p => ({ mode: st.mode, base: st.base, trackPad: +settings.trackPad, discPad: settings.discPad == null ? 'auto' : settings.discPad, maxDisc: maxDisc.get(albKey(p)) || 0, slash: settings.slash, colon: settings.colon });
+    const opts = p => ({ mode: st.mode, base: st.base, caseMode: st.caseMode || 'keep', trackPad: +settings.trackPad, discPad: settings.discPad == null ? 'auto' : settings.discPad, maxDisc: maxDisc.get(albKey(p)) || 0, slash: settings.slash, colon: settings.colon });
     const baseRow = h('div.baserow');
     const inplaceNote = h('p.muted.small', null, 'In-place mode keeps files in their current folder and only uses the part of the pattern after the last /. Choose “Move to folder” to organise files into Artist/Album folders.');
     const drawBase = () => {
@@ -261,6 +261,11 @@
     const body = [
       field('Pattern', pi.el, 'Use / to create folders. { } hides a section if a field inside is empty, e.g. %title%{ [%year%]}. Square brackets are kept as typed. Disc numbers get a leading zero for sets of 10+ discs (change in Settings, or force with %disc:2%). %track:3% pads to 3 digits, %albumartist|artist% falls back.'),
       h('div.fld', null, h('span.lbl', null, 'Mode'), seg([['inplace', 'Rename in place'], ['move', 'Move to folder'], ['copy', 'Copy to folder (new files)']], st.mode, v => { st.mode = v; drawBase(); compute(); })),
+      h('div.fld', null, h('span.lbl', null, 'Letter case'),
+        h('select.casesel', { onchange: e => { st.caseMode = e.target.value; compute(); } },
+          [['keep', 'As tagged'], ['title', 'Title Case (small words like “of” stay lower)'], ['words', 'Capital On Every Word'], ['sentence', 'Sentence case (first letter only)'], ['lower', 'all lower case'], ['upper', 'ALL CAPITALS']]
+            .map(([v, l]) => h('option', { value: v, selected: (st.caseMode || 'keep') === v }, l))),
+        h('span.hint', null, 'Applies to the whole name, folders too. Names like McCartney and short capitals like DJ or UK are kept. For one tag only, add ~ to it: %artist~upper%, %title~title%, %album~words%, %genre~lower%, %title~sentence%.')),
       baseRow, inplaceNote,
       h('div.opts', null, h('label.ck', null, tidy, ' Remove folders left empty'), h('label.ck', null, over, ' Overwrite existing files')),
       h('div.sec-t', null, 'Preview ', summary), prev

@@ -65,8 +65,7 @@
       if (x != null && String(x).trim() !== '') { val = String(x).trim(); if (!pad && key === 'track') pad = o.trackPad || 0; if (!pad && key === 'disc') pad = discWidth(vals, o); break; }
     }
     if (val && pad && /^\d+$/.test(val)) val = val.padStart(pad, '0');
-    if (mod === 'upper') val = val.toUpperCase();
-    else if (mod === 'lower') val = val.toLowerCase();
+    if (mod === 'upper' || mod === 'lower' || mod === 'title' || mod === 'words' || mod === 'sentence') val = applyCase(val, mod);
     else if (mod === 'first') val = val.replace(/^(the|a)\s+/i, '').charAt(0).toUpperCase();
     return cleanValue(val, o);
   }
@@ -87,7 +86,7 @@
     const sub = (s, track) => s.replace(/%([^%]+)%/g, (m, e) => { const r = evalToken(e, vals, o); if (!r) track.empty = true; return r; });
     let out = pattern.replace(/\{([^{}]*)\}/g, (m, inner) => { const t = {}; const r = sub(inner, t); return t.empty ? '' : r; });
     out = sub(out, {});
-    const segs = out.split('/').map(s => cleanSegment(s, o)).filter(Boolean);
+    const segs = out.split('/').map(s => cleanSegment(o.caseMode && o.caseMode !== 'keep' && (o.caseAll || true) ? applyCase(s, o.caseMode) : s, o)).filter(Boolean);
     return segs.join('/');
   }
 
@@ -288,16 +287,42 @@
     return { album, tracks };
   }
 
-  function titleCase(s) {
-    const small = /^(a|an|and|as|at|but|by|for|in|nor|of|on|or|the|to|vs?\.?|via|feat\.?|ft\.?)$/i;
-    return String(s || '').split(/(\s+|-|\(|\[)/).map((w, i, arr) => {
-      if (!w.trim() || /^[\s\-(\[]$/.test(w)) return w;
-      if (/[A-Z].*[A-Z]/.test(w) && w === w.toUpperCase() && w.length <= 4) return w; // acronyms like DJ, UK
+  // Letter case. Words with their own mixed capitals (McCartney, iPhone, AC/DC) and short all-capital words (DJ, UK, II) are left alone.
+  const keepWord = w => (/\p{Lu}/u.test(w) && /\p{Ll}/u.test(w) && !/^\p{Lu}\p{Ll}+$/u.test(w)) || (/^[\p{Lu}\d.\/&']+$/u.test(w) && /\p{Lu}.*\p{Lu}/u.test(w) && w.length <= 4);
+  const capFirst = w => { const i = w.search(/\p{L}/u); return i < 0 ? w : w.slice(0, i) + w.charAt(i).toUpperCase() + w.slice(i + 1); };
+  const ROMAN = /^(ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|xx)$/i;
+  // a name typed all in capitals has no acronyms worth keeping
+  const shouting = s => /\p{Lu}/u.test(s) && !/\p{Ll}/u.test(s);
+  function titleCase(s, everyWord) {
+    const small = /^(a|an|and|as|at|but|by|for|in|nor|of|on|or|the|to|vs?\.?|via|feat\.?|ft\.?|n'|'n')$/i;
+    const loud = shouting(s);
+    const parts = String(s || '').split(/(\s+|-|\(|\[|\/)/);
+    return parts.map((w, i, arr) => {
+      if (!w.trim() || /^[\s\-(\[\/]$/.test(w)) return w;
+      if (ROMAN.test(w)) return w.toUpperCase();
+      if (!loud && keepWord(w)) return w;
       const lw = w.toLowerCase();
-      const first = i === 0 || /[(\[]$/.test(arr[i - 1] || '') || i === arr.length - 1;
-      if (!first && small.test(lw)) return lw;
-      return lw.charAt(0).toUpperCase() + lw.slice(1);
+      const prev = arr.slice(0, i).join('');
+      const first = !prev.trim() || /[(\[\/]\s*$|\s-\s*$/.test(prev) || i === arr.length - 1;
+      if (!everyWord && !first && small.test(lw)) return lw;
+      return capFirst(lw);
     }).join('');
+  }
+  /** mode: keep | title | words | sentence | lower | upper */
+  function applyCase(s, mode) {
+    s = String(s || '');
+    switch (mode) {
+      case 'title': return titleCase(s);
+      case 'words': return titleCase(s, true);
+      case 'lower': return s.toLowerCase();
+      case 'upper': return s.toUpperCase();
+      case 'sentence':
+        // lower case, then a capital at the start and after " - ", "(" or "[", keeping acronyms and names like McCartney
+        { const loud = shouting(s);
+        return s.split(/(\s+)/).map(w => (!w.trim() ? w : ROMAN.test(w) ? w.toUpperCase() : (!loud && keepWord(w)) || w === 'I' ? w : w.toLowerCase())).join('')
+          .replace(/(^|\s-\s|[(\[]\s*)([^\p{L}]*)(\p{L})/gu, (m, a, b, c) => a + b + c.toUpperCase()); }
+      default: return s;
+    }
   }
 
   function fmtDur(s) {
@@ -308,7 +333,7 @@
   }
   function fmtSize(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB'; }
 
-  const API = { formatPattern, targetPath, parseFilename, filenameRegex, similarity, matchTracks, mbRelease, mbSummary, discogsRelease, titleCase, splitNum, baseName, dirName, stripExt, extOf, fmtDur, fmtSize, norm };
+  const API = { formatPattern, targetPath, parseFilename, filenameRegex, similarity, matchTracks, mbRelease, mbSummary, discogsRelease, titleCase, applyCase, splitNum, baseName, dirName, stripExt, extOf, fmtDur, fmtSize, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else G.Core = API;
 })(typeof window !== 'undefined' ? window : globalThis);
