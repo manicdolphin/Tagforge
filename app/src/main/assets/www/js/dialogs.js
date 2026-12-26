@@ -642,16 +642,24 @@
     const g = guess(paths);
     let src = settings.discogsToken && settings.lookupSrc === 'discogs' ? 'discogs' : 'mb';
     let artist = g.various ? '' : g.artist, album = g.album, direct = '';
+    // Search by track: on by default for a single file. Uses the track's own artist, not the album artist.
+    const f0 = F(paths[0]);
+    let by = paths.length === 1 ? 'track' : 'album';
+    let tArtist = f0.artist || f0.albumartist || '', tTitle = g.title || Core.stripExt(Core.baseName(paths[0])).replace(/^\d+[\s.\-_]+/, '');
     const results = h('div.results');
     const status = h('div.muted.small');
     const s = sheet(`Look up ${paths.length === 1 ? '1 file' : paths.length + ' files'}`, [], [], { wide: true });
 
     function searchView() {
-      const aIn = h('input', { type: 'text', value: artist, placeholder: 'Artist (blank for compilations)', oninput: e => (artist = e.target.value) });
-      const bIn = h('input', { type: 'text', value: album, placeholder: g.single && !album ? 'Album (or single title)' : 'Album', oninput: e => (album = e.target.value) });
+      const trk = by === 'track';
+      const aIn = trk ? h('input', { type: 'text', value: tArtist, placeholder: 'Artist', oninput: e => (tArtist = e.target.value) })
+        : h('input', { type: 'text', value: artist, placeholder: 'Artist (blank for compilations)', oninput: e => (artist = e.target.value) });
+      const bIn = trk ? h('input', { type: 'text', value: tTitle, placeholder: 'Track title', oninput: e => (tTitle = e.target.value) })
+        : h('input', { type: 'text', value: album, placeholder: g.single && !album ? 'Album (or single title)' : 'Album', oninput: e => (album = e.target.value) });
       const idIn = h('input', { type: 'text', value: direct, placeholder: 'Or paste a MusicBrainz / Discogs release URL or ID', oninput: e => (direct = e.target.value) });
       s.body.replaceChildren(
         seg([['mb', 'MusicBrainz'], ['discogs', 'Discogs']], src, v => { src = v; settings.lookupSrc = v; saveSettings(); }),
+        seg([['album', 'Search by album'], ['track', 'Search by track']], by, v => { by = v; results.replaceChildren(); status.textContent = v === 'track' ? 'Finds every release the track is on: pick the one you want.' : ''; searchView(); }),
         h('form.searchrow', { onsubmit: ev => { ev.preventDefault(); run(); } }, aIn, bIn, h('button.btn.primary', { type: 'submit' }, icon('search'), h('span', null, 'Search'))),
         h('form.searchrow', { onsubmit: ev => { ev.preventDefault(); openDirect(); } }, idIn, h('button.btn', { type: 'submit' }, h('span', null, 'Open'))),
         status, results);
@@ -672,7 +680,8 @@
       status.textContent = 'Searching…';
       try {
         let rows = [];
-        if (src === 'mb') {
+        if (by === 'track') rows = await trackSearch();
+        else if (src === 'mb') {
           const parts = [];
           if (album) parts.push(`release:"${luc(album)}"`);
           if (artist) parts.push(`artist:"${luc(artist)}"`);
@@ -680,20 +689,57 @@
           const j = await mbGet(`release?limit=25&query=${encodeURIComponent(parts.join(' AND '))}`);
           rows = (j.releases || []).map(Core.mbSummary).map(r => ({ id: r.id, title: r.title, artist: r.artist, line: [r.date, r.country, r.label, r.catalog, r.format, r.tracks + ' tracks', r.status !== 'Official' ? r.status : ''].filter(Boolean).join(' · '), tracks: r.tracks, thumb: `https://coverartarchive.org/release/${r.id}/front-250` }));
         } else {
-          if (!settings.discogsToken) { status.replaceChildren('Discogs search needs a personal access token. ', h('a', { href: '#', onclick: ev => { ev.preventDefault(); settingsDlg(); } }, 'Open settings')); return; }
+          if (!settings.discogsToken) return needToken();
           const qs = [artist && 'artist=' + encodeURIComponent(artist), album && 'release_title=' + encodeURIComponent(album)].filter(Boolean).join('&');
           const j = await dgGet(`database/search?type=release&per_page=30&${qs}`);
           rows = (j.results || []).map(r => ({ id: r.id, title: r.title, artist: '', line: [r.year, r.country, (r.label || [])[0], r.catno, (r.format || []).join(', ')].filter(Boolean).join(' · '), thumb: r.thumb }));
         }
-        status.textContent = rows.length ? `${rows.length} releases — selected files: ${paths.length}` : 'No releases found. Try fewer words or the other source.';
-        results.replaceChildren(...rows.map(r => h('button.result' + (r.tracks && r.tracks === paths.length ? '.match' : ''), { type: 'button', onclick: () => openRelease(src, r.id) },
+        if (!rows) return;
+        status.textContent = rows.length ? (by === 'track' ? `${rows.length} releases with this track` : `${rows.length} releases — selected files: ${paths.length}`) : 'No releases found. Try fewer words or the other source.';
+        results.replaceChildren(...rows.map(r => h('button.result' + (by === 'album' && r.tracks && r.tracks === paths.length ? '.match' : ''), { type: 'button', onclick: () => openRelease(src, r.id, r.hint) },
           h('img', { src: r.thumb || '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: ev => ev.target.classList.add('none') }),
           h('div', null, h('div.t1', null, r.title), r.artist ? h('div.t2', null, r.artist) : null, h('div.t3', null, r.line)),
-          r.tracks === paths.length ? h('span.badge.ok', null, 'track count matches') : null)));
+          by === 'album' && r.tracks === paths.length ? h('span.badge.ok', null, 'track count matches') : null)));
       } catch (e) { status.textContent = e.message; }
     }
 
-    async function openRelease(which, id) {
+    function needToken() {
+      status.replaceChildren('Discogs search needs a personal access token. ', h('a', { href: '#', onclick: ev => { ev.preventDefault(); settingsDlg(); } }, 'Open settings'));
+    }
+    async function trackSearch() {
+      const t = tTitle.trim(), a = tArtist.trim();
+      if (!t) { status.textContent = 'Enter a track title'; return null; }
+      const rows = [], seen = new Set();
+      if (src === 'mb') {
+        const q = [`recording:"${luc(t)}"`]; if (a) q.push(`artist:"${luc(a)}"`);
+        const j = await mbGet(`recording?limit=50&query=${encodeURIComponent(q.join(' AND '))}`);
+        for (const rec of j.recordings || []) {
+          const recArtist = (rec['artist-credit'] || []).map(c => (c.name || (c.artist && c.artist.name) || '') + (c.joinphrase || '')).join('');
+          for (const rel of rec.releases || []) {
+            if (seen.has(rel.id)) continue; seen.add(rel.id);
+            const med = (rel.media || [])[0] || {}, tr = (med.track || med.tracks || [])[0] || {};
+            const rg = rel['release-group'] || {};
+            rows.push({
+              id: rel.id, title: rel.title, artist: (rel['artist-credit'] || []).map(c => c.name || '').join(', ') || recArtist,
+              line: [`“${rec.title}”${rec.length ? ' ' + Core.fmtDur(rec.length / 1000) : ''}`, tr.number ? 'track ' + ((rel.media || []).length > 1 || med.position > 1 ? med.position + '-' : '') + tr.number : '',
+                rel.date, rel.country, med.format, rg['primary-type'], (rg['secondary-types'] || []).join('/'), rel.status && rel.status !== 'Official' ? rel.status : ''].filter(Boolean).join(' · '),
+              thumb: `https://coverartarchive.org/release/${rel.id}/front-250`,
+              hint: { rec: rec.id, title: rec.title }, score: rec.score || 0, date: rel.date || '9999',
+              rank: ({ Album: 0, EP: 1, Single: 2 }[rg['primary-type']] ?? 3) + ((rg['secondary-types'] || []).length ? 3 : 0) + (rel.status && rel.status !== 'Official' ? 4 : 0)
+            });
+          }
+        }
+        // best-matching recordings first, then studio albums before EPs, singles, compilations and live albums, then oldest first
+        rows.sort((x, y) => (Math.round(y.score / 10) - Math.round(x.score / 10)) || (x.rank - y.rank) || (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+        return rows.slice(0, 60);
+      }
+      if (!settings.discogsToken) { needToken(); return null; }
+      const qs = ['track=' + encodeURIComponent(t), a && 'artist=' + encodeURIComponent(a)].filter(Boolean).join('&');
+      const j = await dgGet(`database/search?type=release&per_page=40&${qs}`);
+      return (j.results || []).map(r => ({ id: r.id, title: r.title, artist: '', line: [r.year, r.country, (r.label || [])[0], r.catno, (r.format || []).join(', ')].filter(Boolean).join(' · '), thumb: r.thumb, hint: { title: t } }));
+    }
+
+    async function openRelease(which, id, hint) {
       s.body.replaceChildren(h('div.muted.pad', null, 'Loading release…'));
       let data, cover = null, coverThumb = null, link;
       try {
@@ -711,12 +757,18 @@
           link = j.uri || `https://www.discogs.com/release/${id}`;
         }
       } catch (e) { s.body.replaceChildren(h('div.err.pad', null, e.message)); s.setFoot([btn('Back', searchView)]); return; }
-      releaseView(which, data, cover, coverThumb, link);
+      releaseView(which, data, cover, coverThumb, link, hint);
     }
 
-    function releaseView(which, data, cover, coverThumb, link) {
+    function releaseView(which, data, cover, coverThumb, link, hint) {
       const files = paths.map(p => { const e = S().by.get(p) || {}; return { path: p, fields: e.f || {}, duration: e.dur, name: Core.stripExt(Core.baseName(p)).replace(/^\d+[\s.\-_]+/, '') }; });
       const match = Core.matchTracks(files, data.tracks);
+      // Found by track search with one file: point it at that track (by recording, else the closest title)
+      if (hint && files.length === 1) {
+        let ti = hint.rec ? data.tracks.findIndex(t => t.mb_recordingid === hint.rec) : -1;
+        if (ti < 0 && hint.title) { let best = 0; data.tracks.forEach((t, i) => { const sc = Core.similarity(hint.title, t.title); if (sc > best) { best = sc; ti = i; } }); if (best < 0.5) ti = -1; }
+        if (ti >= 0) match[0] = { ti, score: 1.5 };
+      }
       const albumOn = {}; ALBUM_KEYS.forEach(k => (albumOn[k] = !!data.album[k]));
       const trackOn = {}; TRACK_KEYS.forEach(([k]) => (trackOn[k] = true));
       const anyNoArt = paths.some(p => !(S().by.get(p) || {}).art);
