@@ -71,7 +71,11 @@ object Converter {
                 out.setLength(0)
                 out.write(id3)
                 val s = Sink(out, quality); sink = s
-                if (src.name.endsWith(".flac", true)) decodeFlac(src, s, progress) else decodeMedia(src, s, progress)
+                when {
+                    src.name.endsWith(".flac", true) -> decodeFlac(src, s, progress)
+                    Alac.codecOf(src) == "alac" -> decodeAlac(src, s, progress)   // our own decoder: phones vary in ALAC support
+                    else -> decodeMedia(src, s, progress)
+                }
                 if (s.h == 0L) throw IllegalStateException("No audio found")
                 s.finish(id3.size.toLong())
             }
@@ -111,6 +115,27 @@ object Converter {
         }
     }
 
+    private fun decodeAlac(src: File, s: Sink, progress: (Double) -> Unit) {
+        Alac(src).use { d ->
+            s.open(d.sampleRate, d.channels)
+            val scale = 1f / (1L shl (d.bitDepth - 1)).toFloat()
+            val pcm = Array(d.channels) { IntArray(d.frameLength) }
+            val l = FloatArray(d.frameLength); val rr = FloatArray(d.frameLength)
+            var done = 0L; var k = 0
+            while (true) {
+                if (cancelled) throw InterruptedException("Stopped")
+                var n = d.next(pcm)
+                if (n < 0) break
+                // the last packet can carry padding: trust the track length
+                if (d.totalSamples > 0 && done + n > d.totalSamples) n = (d.totalSamples - done).toInt().coerceAtLeast(0)
+                mix(pcm, n, l, rr, scale)
+                s.write(l, rr, n)
+                done += n
+                if (++k % 32 == 0 && d.totalSamples > 0) progress(done.toDouble() / d.totalSamples)
+            }
+        }
+    }
+
     /** Channel arrays -> stereo floats; more than two channels are folded down. */
     private fun mix(pcm: Array<IntArray>, n: Int, l: FloatArray, r: FloatArray, scale: Float) {
         when (pcm.size) {
@@ -144,7 +169,11 @@ object Converter {
         val fmt = ex.getTrackFormat(track)
         val mime = fmt.getString(MediaFormat.KEY_MIME)!!
         val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
-        val codec = try { MediaCodec.createDecoderByType(mime) } catch (e: Exception) { ex.release(); throw IllegalStateException("This phone has no decoder for $mime") }
+        val codec = try { MediaCodec.createDecoderByType(mime) } catch (e: Exception) {
+            ex.release()
+            val cc = Alac.codecOf(src)
+            throw IllegalStateException(if (cc != null && mime == "audio/unknown") "TagForge can't convert this kind of audio yet (‘$cc’)" else "This phone has no decoder for $mime")
+        }
         try {
             codec.configure(fmt, null, null, 0)
             codec.start()
