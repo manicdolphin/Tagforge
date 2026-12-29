@@ -110,6 +110,7 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
             mediaScan(f.absolutePath)
             true
         }
+        "renameDir" -> renameDir(File(a.getString("from")), File(a.getString("to")))
         "rmdirIfEmpty" -> rmdirs(File(a.getString("path")), a.optString("stopAt", ""))
         "mkdirs" -> {
             val d = File(a.getString("path"))
@@ -219,6 +220,24 @@ class NativeBridge(private val act: MainActivity, private val web: WebView) {
             }
         }
         return out
+    }
+
+    /** Renames a folder (album folder) in place; everything inside goes with it. */
+    private fun renameDir(from: File, to: File): Boolean {
+        if (!from.isDirectory) throw IOException("Folder not found: ${from.name}")
+        val caseOnly = from.absolutePath != to.absolutePath && from.absolutePath.equals(to.absolutePath, ignoreCase = true)
+        if (to.exists() && !caseOnly) throw IOException("A folder called “${to.name}” is already there")
+        to.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw IOException("Could not create ${it.absolutePath}") }
+        if (caseOnly) {
+            val tmp = File(from.parentFile, from.name + ".tfcase")
+            if (!from.renameTo(tmp)) throw IOException("Rename failed")
+            if (!tmp.renameTo(to)) { tmp.renameTo(from); throw IOException("Rename failed") }
+        } else if (!from.renameTo(to)) throw IOException("Could not rename “${from.name}”")
+        // tell the media library: old paths are gone, new ones exist
+        val news = to.walkTopDown().filter { it.isFile }.map { it.absolutePath }.toList()
+        val olds = news.map { from.absolutePath + it.substring(to.absolutePath.length) }
+        if (news.isNotEmpty()) mediaScan(*(news + olds).toTypedArray())
+        return true
     }
 
     private fun move(from: File, to: File, copy: Boolean, overwrite: Boolean): JSONObject {

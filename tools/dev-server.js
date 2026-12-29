@@ -167,6 +167,11 @@ const methods = {
     const s = fs.statSync(to);
     return { size: s.size, mtime: Math.floor(s.mtimeMs) };
   },
+  renameDir: ({ from, to }) => {
+    if (!fs.existsSync(from) || !fs.statSync(from).isDirectory()) throw new Error('Folder not found');
+    if (fs.existsSync(to) && from.toLowerCase() !== to.toLowerCase()) throw new Error(`A folder called “${path.basename(to)}” is already there`);
+    fs.renameSync(from, to); return true;
+  },
   delete: ({ path: p }) => { fs.unlinkSync(p); return true; },
   rmdirIfEmpty: ({ path: d, stopAt }) => {
     let cur = d, n = 0;

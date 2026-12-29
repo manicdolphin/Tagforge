@@ -440,6 +440,7 @@
 
     const actions = h('div.ed-actions', null,
       btn('Rename', () => Dialogs.rename(ed.paths), { icon: 'rename' }),
+      !ed.single ? btn('Rename folder', () => Dialogs.folders(ed.paths), { icon: 'folder' }) : null,
       btn('Lookup', () => Dialogs.lookup(ed.paths), { icon: 'globe' }),
       btn('From filename', () => Dialogs.fromFilename(ed.paths), { icon: 'file2tag' }),
       btn('Flag', () => Dialogs.flag(ed.paths), { icon: 'flag' }),
@@ -705,6 +706,35 @@
     else toast(`${mode === 'copy' ? 'Copied' : 'Renamed'} ${n.toLocaleString()} file${n > 1 ? 's' : ''}`, 'ok');
     return { ok: !fails.length };
   }
+  // a folder was renamed: every file under it gets its new path
+  function repathDir(from, to, touched) {
+    for (const p of [...S.by.keys()]) if (p.startsWith(from + '/')) repath(p, to + p.slice(from.length), null, touched);
+  }
+  async function renameDirs(plan, label) {
+    // deepest first, so renaming a folder never changes the path of one still waiting
+    plan = plan.slice().sort((a, b) => b.from.split('/').length - a.from.split('/').length);
+    const batch = Journal.begin(label || `Rename ${plan.length} folders`);
+    const pr = progress('Renaming folders', plan.length);
+    const fails = [], touched = [];
+    let n = 0;
+    for (const x of plan) {
+      if (pr.cancelled) break;
+      try {
+        await Native.call('renameDir', { from: x.from, to: x.to });
+        batch.ops.push({ t: 'moveDir', from: x.from, to: x.to });
+        repathDir(x.from, x.to, touched);
+      } catch (e) { fails.push(`${Core.baseName(x.from)}: ${e.message}`); }
+      pr.set(++n);
+    }
+    pr.done();
+    await Journal.commit(batch);
+    if (touched.length) await DB.putMany('files', touched);
+    setFiles(); refresh();
+    if (S.ed) openEditor(S.ed.paths.map(p => { const x = plan.find(y => p.startsWith(y.from + '/')); return x ? x.to + p.slice(x.from.length) : p; }));
+    const ok = n - fails.length;
+    if (fails.length) showFailures(fails, ok);
+    else toast(`Renamed ${ok} folder${ok === 1 ? '' : 's'}`, 'ok');
+  }
   function repath(from, to, r, touched) {
     const e = S.by.get(from);
     S.by.delete(from);
@@ -797,7 +827,10 @@
     // where is a path now, given moves that happened after batch b
     resolve(p, b) {
       const later = this.list.filter(x => x.time > b.time && !x.undone).sort((a, c) => a.time - c.time);
-      for (const x of later) for (const op of x.ops) if (op.t === 'move' && op.from === p) p = op.to;
+      for (const x of later) for (const op of x.ops) {
+        if (op.t === 'move' && op.from === p) p = op.to;
+        else if (op.t === 'moveDir' && (p === op.from || p.startsWith(op.from + '/'))) p = op.to + p.slice(op.from.length);
+      }
       return p;
     },
     async undo(b) {
@@ -817,6 +850,10 @@
             repath(cur, op.from, r, null);
             moved.set(cur, op.from);
             reread.push(op.from);
+          } else if (op.t === 'moveDir') {
+            const cur = this.resolve(op.to, b);
+            await Native.call('renameDir', { from: cur, to: op.from });
+            repathDir(cur, op.from, null);
           } else if (op.t === 'copy') {
             const cur = this.resolve(op.to, b);
             await Native.call('delete', { path: cur });
@@ -909,7 +946,7 @@
   }
 
   window.App = {
-    S, scan, readMany, refresh, openEditor, closeEditor, modifyFiles, moveFiles, upgradeTags, Journal, orderedSel, exitSel, setRoot, entryFrom,
+    S, scan, readMany, refresh, openEditor, closeEditor, modifyFiles, moveFiles, renameDirs, upgradeTags, Journal, orderedSel, exitSel, setRoot, entryFrom,
     onBack() {
       const top = UI.topSheet();
       if (top) { top.close(); return true; }

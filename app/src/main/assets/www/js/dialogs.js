@@ -176,7 +176,7 @@
 
   // ---------- RENAME ----------
   const TOKENS = ['albumartist', 'artist', 'album', 'title', 'track', 'disc', 'year', 'genre', 'label', 'catalog', 'remixer', 'subtitle', 'composer', 'origyear', 'tracktotal', 'filename', 'folder'];
-  function patternInput(value, presets, onchange) {
+  function patternInput(value, presets, onchange, tokens) {
     const inp = h('input.pattern', { type: 'text', value, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off' });
     inp.addEventListener('input', () => onchange(inp.value));
     const insert = t => {
@@ -185,8 +185,8 @@
       inp.focus(); inp.setSelectionRange(s + t.length, s + t.length);
       onchange(inp.value);
     };
-    const chips = h('div.chips', null, TOKENS.map(t => h('button.chip.tok', { type: 'button', onclick: () => insert(`%${t}%`) }, t)),
-      h('button.chip.tok', { type: 'button', onclick: () => insert(' - ') }, '␣-␣'), h('button.chip.tok', { type: 'button', onclick: () => insert('/') }, '/ folder'),
+    const chips = h('div.chips', null, (tokens || TOKENS).map(t => h('button.chip.tok', { type: 'button', onclick: () => insert(`%${t}%`) }, t)),
+      h('button.chip.tok', { type: 'button', onclick: () => insert(' - ') }, '␣-␣'), tokens ? null : h('button.chip.tok', { type: 'button', onclick: () => insert('/') }, '/ folder'),
       h('button.chip.tok', { type: 'button', onclick: () => insert('{ }') }, '{optional}'));
     const presetEl = h('div.presets');
     const drawPresets = () => presetEl.replaceChildren(...presets().map((p, i) => h('div.preset', null,
@@ -272,6 +272,95 @@
     ];
     const s = sheet(`Rename ${paths.length} file${paths.length > 1 ? 's' : ''}`, body, foot(0), { wide: true });
     drawBase(); compute();
+  }
+
+  // ---------- RENAME FOLDERS ----------
+  // Renames the folder each album sits in, from the tags of the tracks inside. Disc folders (CD1, Disc 2…) are
+  // left alone and their parent is renamed instead.
+  const DISC_DIR = /^(cd|disc|disk|dvd)[\s._-]*\d+\b/i;
+  const FOLDER_TOKENS = ['albumartist', 'artist', 'album', 'year', 'origyear', 'genre', 'label', 'catalog', 'disctotal', 'tracks', 'format', 'artistinitial', 'folder'];
+  function folders(paths) {
+    if (!paths.length) return;
+    const st = Object.assign({ pattern: '%albumartist|artist% - %album%{ (%year%)}', caseMode: 'keep' }, settings.folderRename || {});
+    if (!settings.folderPatterns) settings.folderPatterns = ['%albumartist|artist% - %album%{ (%year%)}', '%year% - %album%', '%albumartist|artist% - %year% - %album%', '%album%{ [%format%]}'];
+    const target = p => { let d = Core.dirName(p); if (DISC_DIR.test(Core.baseName(d))) d = Core.dirName(d); return d; };
+    const dirs = [...new Set(paths.map(target))];
+    const all = [...S().by.keys()];
+    const groups = dirs.map(d => ({ dir: d, files: all.filter(p => { const pd = Core.dirName(p); return pd === d || (Core.dirName(pd) === d && DISC_DIR.test(Core.baseName(pd))); }) }));
+    // one value per field for the folder: the one most tracks agree on; note which fields disagree
+    const merged = files => {
+      const out = {}, mixed = new Set(), keys = new Set();
+      files.forEach(p => Object.keys(F(p)).forEach(k => keys.add(k)));
+      for (const k of keys) {
+        const cnt = new Map();
+        files.forEach(p => { const v = F(p)[k]; if (v != null && v !== '') cnt.set(v, (cnt.get(v) || 0) + 1); });
+        if (!cnt.size) continue;
+        out[k] = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0][0];
+        if (cnt.size > 1) mixed.add(k);
+      }
+      if (mixed.has('artist') && !out.albumartist) { out.artist = 'Various Artists'; mixed.delete('artist'); }
+      if (mixed.has('year')) { out.year = files.map(p => (/^\d{4}/.exec(F(p).year || '') || [''])[0]).filter(Boolean).sort()[0] || out.year; mixed.delete('year'); }
+      const discs = files.map(p => Core.splitNum(F(p).disc)).reduce((m, d) => Math.max(m, parseInt(d.t, 10) || 0, parseInt(d.n, 10) || 0), 0);
+      out.disctotal = discs ? String(discs) : '';
+      out.tracks = String(files.length);
+      out.format = [...new Set(files.map(p => Core.extOf(p).toUpperCase()))].sort().join('+');
+      return { out, mixed };
+    };
+    const used = () => new Set([...st.pattern.matchAll(/%([^%]+)%/g)].flatMap(m => m[1].split('~')[0].split(':')[0].split('|')).map(x => x.trim().toLowerCase()));
+    const prev = h('div.preview'), summary = h('div.psum');
+    let plan = [], blocking = 0, timer;
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(compute, 220); };
+    async function compute() {
+      const u = used();
+      plan = groups.map(g => {
+        const { out, mixed } = merged(g.files);
+        const name = Core.formatPattern(st.pattern.replace(/\//g, ' '), out, g.dir + '/x', { trackPad: +settings.trackPad, slash: settings.slash, colon: settings.colon, caseMode: st.caseMode });
+        return { from: g.dir, to: name ? Core.dirName(g.dir) + '/' + name : null, n: g.files.length, mixed: [...mixed].filter(k => u.has(k)) };
+      });
+      const cnt = new Map();
+      plan.forEach(x => { if (x.to) { const k = x.to.toLowerCase(); cnt.set(k, (cnt.get(k) || 0) + 1); } });
+      const check = plan.filter(x => x.to && x.to.toLowerCase() !== x.from.toLowerCase());
+      let ex = [];
+      try { ex = check.length ? await Native.call('exists', { paths: check.map(x => x.to) }) : []; } catch (e) { ex = []; }
+      check.forEach((x, i) => (x.exists = !!ex[i]));
+      const root = (settings.root || '').replace(/\/+$/, '');
+      blocking = 0;
+      plan.forEach(x => {
+        if (x.from === root || !x.from.startsWith(root + '/')) x.st = 'root';
+        else if (!x.to) x.st = 'err';
+        else if (x.to === x.from) x.st = 'same';
+        else if (cnt.get(x.to.toLowerCase()) > 1) x.st = 'dup';
+        else if (x.exists) x.st = 'exists';
+        else x.st = 'ok';
+        if (x.st === 'err' || x.st === 'dup' || x.st === 'exists') blocking++;
+      });
+      const changes = plan.filter(x => x.st === 'ok').length;
+      const lbl = { ok: '', same: 'unchanged', dup: 'two folders get this name', exists: 'a folder with this name exists', err: 'empty name', root: 'library folder: left alone' };
+      prev.replaceChildren(...plan.slice(0, 400).map(x => h('div.pv.' + (x.st === 'root' ? 'same' : x.st), null,
+        h('div.old.mono', null, Core.baseName(x.from), h('span.muted', null, `  ·  ${x.n} track${x.n === 1 ? '' : 's'}`)),
+        h('div.new.mono', null, icon('chevron'), ' ', x.to ? Core.baseName(x.to) : '(empty name)'),
+        lbl[x.st] ? h('span.badge', null, lbl[x.st]) : null,
+        x.mixed.length && x.st !== 'same' && x.st !== 'root' ? h('span.badge.warn', null, 'tracks differ: ' + x.mixed.join(', ') + ' (most common used)') : null)));
+      summary.textContent = `${changes} to rename · ${plan.filter(x => x.st === 'same').length} unchanged` + (blocking ? ` · ${blocking} problem${blocking > 1 ? 's' : ''}` : '');
+      s.setFoot([btn('Cancel', () => s.close()), btn(`Rename ${changes}`, apply, { cls: 'primary', icon: 'check', disabled: !changes || blocking > 0 })]);
+    }
+    async function apply() {
+      if (blocking) return;
+      settings.folderRename = Object.assign({}, st); saveSettings();
+      const go = plan.filter(x => x.st === 'ok');
+      s.close();
+      await App.renameDirs(go, `Rename ${go.length} folder${go.length === 1 ? '' : 's'} · ${st.pattern}`);
+    }
+    const pi = patternInput(st.pattern, () => settings.folderPatterns, v => { st.pattern = v; schedule(); }, FOLDER_TOKENS);
+    const s = sheet(`Rename ${groups.length} folder${groups.length === 1 ? '' : 's'}`, [
+      field('Folder name', pi.el, 'Each folder is named from its tracks’ tags. Where tracks disagree the most common value is used; mixed artists with no album artist become “Various Artists”, and the earliest year is used. Extra: %tracks% (number of tracks), %format% (MP3, FLAC…), %disctotal%. Disc folders like CD1 or Disc 2 stay as they are; the album folder above them is renamed. Everything in the folder (cover, cue, log) moves with it.'),
+      h('div.fld', null, h('span.lbl', null, 'Letter case'),
+        h('select.casesel', { onchange: e => { st.caseMode = e.target.value; compute(); } },
+          [['keep', 'As tagged'], ['title', 'Title Case'], ['words', 'Capital On Every Word'], ['sentence', 'Sentence case'], ['lower', 'all lower case'], ['upper', 'ALL CAPITALS']]
+            .map(([v, l]) => h('option', { value: v, selected: st.caseMode === v }, l)))),
+      h('div.sec-t', null, 'Preview ', summary), prev
+    ], [], { wide: true });
+    compute();
   }
 
   // ---------- TAGS FROM FILENAME ----------
@@ -508,6 +597,7 @@
     const s = sheet(`${n} selected`, [
       item('edit', 'Edit tags', () => App.openEditor(paths)),
       item('rename', 'Rename / move / copy', () => rename(paths)),
+      item('folder', 'Rename folders', () => folders(paths), 'Rename each album’s folder from its tags'),
       item('file2tag', 'Tags from filename', () => fromFilename(paths)),
       item('globe', 'Look up on MusicBrainz / Discogs', () => lookup(paths)),
       item('image', 'Find artwork for all', () => artwork(paths, async pic => { await App.modifyFiles(paths, tag => ID3.setPicture(tag, pic), `Set artwork on ${n} files`); })),
@@ -1008,5 +1098,5 @@
     load();
   }
 
-  window.Dialogs = { convert, folderPicker, embedFolderArt, rename, fromFilename, flag, tools, selMenu, artwork, artFromUrl, lookup, history, settings: settingsDlg };
+  window.Dialogs = { convert, folderPicker, embedFolderArt, rename, folders, fromFilename, flag, tools, selMenu, artwork, artFromUrl, lookup, history, settings: settingsDlg };
 })();
