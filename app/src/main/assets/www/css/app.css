@@ -330,3 +330,12 @@ label.ck { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor
 .ho-t .t1, .ho-t .t2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ho-t .t2 { font-size: 12px; }
 .ho-trk svg { width: 18px; height: 18px; opacity: .5; flex: none; }
+/* header: the folder name gives way first, so the buttons always fit (S22 and other narrow phones) */
+#top { min-width: 0; }
+.rootbtn { flex: 0 1 auto; min-width: 0; }
+#top .icon-btn { flex: none; }
+@media (max-width: 420px) {
+  #top { gap: 2px; padding: 0 4px 0 10px; }
+  #top .icon-btn { padding: 7px; }
+  .rootbtn { margin-left: 4px; max-width: none; padding: 5px 10px 5px 8px; }
+}
